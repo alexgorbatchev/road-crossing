@@ -52,6 +52,40 @@ fn projection_retains_the_step_lane_incline_and_visible_edges() {
     }
 }
 
+fn launch_meadow() -> Pixmap {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    c.surface = Pixmap::new(1080, 2342).unwrap();
+    c.ratio = 3.;
+    c.height = 2342. / c.ratio;
+    c.terrain(&Game::new(1_797_879_057_829_614_513, Default::default()));
+    c.surface
+}
+
+#[test]
+fn meadow_keeps_petals_above_the_next_row() {
+    let scene = launch_meadow();
+    // This bloom straddles two grass colours in the opening view.
+    for (y, rgb) in [(1659, GOLD), (1656, 0xffbd44), (1651, GOLD)] {
+        let pixel = scene.pixel(471, y).unwrap();
+        assert_eq!(
+            [pixel.blue(), pixel.green(), pixel.red()],
+            rgb.to_be_bytes()[1..]
+        );
+    }
+}
+
+#[test]
+fn meadow_blends_adjacent_verges_without_a_bright_seam() {
+    let scene = launch_meadow();
+    let green = |y| scene.pixel(75, y).unwrap().green();
+    let (top, bottom) = (green(1315), green(1324));
+    assert!(top < bottom);
+    for y in 1316..1324 {
+        assert!((top..=bottom).contains(&green(y)), "row {y}: {}", green(y));
+    }
+}
+
 fn check_sleepers(c: &Canvas<'_>, side: f64, steel: Color) {
     let color = |x: f64, y: f64| {
         let i = (y * c.ratio) as usize * c.surface.width() as usize + (x * c.ratio) as usize;
@@ -70,18 +104,21 @@ fn check_sleepers(c: &Canvas<'_>, side: f64, steel: Color) {
     let (x1, y1) = head(0.);
     let (x2, y2) = head(8.);
     let slope = (y2 - y1) / (x2 - x1);
-    let unit = 1. / slope.hypot(1.);
+    // A train axle is a right angle to the direction of travel in world
+    // space. Measure the actual plank across both rails in the same plane.
+    // The 720px camera calibration is 24px right and 44.616px up per row.
+    let span = (x2 - x1) / 8.;
+    let forward_x = 12. * span / 33.5;
     for i in -8..=24 {
-        let (u, v) = c.project(i as f64 * 0.5, 31., 0.);
-        if !(10.0..350.).contains(&u) {
+        let (u, v) = c.project(i as f64 * 0.5, 31., 0.04);
+        if !(12.0..348.).contains(&u) {
             continue;
         }
-        // Walk the rail normal out to the exposed end. The timber should
-        // stay centered within a pixel, with gray ballast on both sides.
-        for across in [0., side * 9.6] {
+        for across in [0., side * 0.386] {
             let sample = |along: f64| {
-                let x = u + (along - slope * across) * unit;
-                let y = v + (across + slope * along) * unit;
+                let dx = along - forward_x * across;
+                let x = u + dx;
+                let y = v + slope * dx + 25.5 * across;
                 let pixel = color(x, y);
                 (pixel >> 16, pixel & 255)
             };
@@ -106,7 +143,7 @@ fn check_sleepers(c: &Canvas<'_>, side: f64, steel: Color) {
 }
 
 #[test]
-fn sleepers_stay_square_to_the_rails_across_the_screen_during_scroll() {
+fn sleepers_follow_the_train_axles_across_the_screen_during_scroll() {
     let mut renderer = Renderer::default();
     let mut c = board(&mut renderer);
     c.surface = Pixmap::new(720, 1280).unwrap();

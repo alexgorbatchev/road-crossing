@@ -40,6 +40,7 @@ enum Asset {
     Post {
         bank: bool,
     },
+    Sleeper,
     Signal,
     Car {
         van: bool,

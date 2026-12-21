@@ -12,11 +12,6 @@ impl Canvas<'_> {
             if point.0 < -28. || point.0 > 388. {
                 continue;
             }
-            if !(0..9).contains(&i) {
-                self.tile(x, y, 0., 1.025, 1., shade(ground, 0.86))
-            } else if n.is_multiple_of(4) {
-                self.tile(x, y, 0., 1., 1., shade(ground, 1.034))
-            }
             let v = y + (n % 61) as f64 * 0.01 - 0.3;
             let u = x + (n.rotate_left(15) % 67) as f64 * 0.01 - 0.33;
             self.tile(

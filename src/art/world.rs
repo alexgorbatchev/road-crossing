@@ -9,44 +9,7 @@ pub(super) fn scatter(seed: u32, tile: u32) -> u32 {
     n ^ (n >> 15)
 }
 
-/// Tile coordinates in the plane of the track. The camera changes the
-/// projected span with depth. Use one tangent for both rails and rotate
-/// that tangent a quarter turn for the timbers, including their end faces.
-struct Track {
-    origin: Point,
-    along: Point,
-    across: Point,
-}
-
-impl Track {
-    fn new(canvas: &Canvas<'_>, row: f64) -> Self {
-        let origin = canvas.project(4., row, 0.);
-        let next = canvas.project(5., row, 0.);
-        let (dx, dy) = (next.0 - origin.0, next.1 - origin.1);
-        // The two sides of the track bed are PITCH apart vertically.
-        let depth = PITCH * dx / (dx * dx + dy * dy);
-        Self {
-            origin,
-            along: (dx, dy),
-            across: (-dy * depth, dx * depth),
-        }
-    }
-
-    fn piece(&self, c: &mut Canvas<'_>, (u, v): Point, (w, h): Point, color: Color) {
-        let point = |x: f64, y: f64| {
-            (
-                self.origin.0 + self.along.0 * x + self.across.0 * y,
-                self.origin.1 + self.along.1 * x + self.across.1 * y,
-            )
-        };
-        let (l, r, t, b) = (u - w * 0.5, u + w * 0.5, v - h * 0.5, v + h * 0.5);
-        c.polygon(
-            &[point(l, t), point(r, t), point(r, b), point(l, b)],
-            color,
-            255,
-        );
-    }
-}
+const TIMBER_HEIGHT: f64 = 0.04;
 
 impl Canvas<'_> {
     fn visible_rows(&self, g: &Game) -> (i32, i32) {
@@ -60,8 +23,7 @@ impl Canvas<'_> {
     }
     pub(super) fn terrain(&mut self, g: &Game) {
         let (first, last) = self.visible_rows(g);
-        for row in first..=last {
-            let y = row as f64;
+        let rows = (first..=last).map(|row| {
             let lane = g.course.lane(row.max(0));
             let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
             let ground = match lane.kind {
@@ -82,17 +44,29 @@ impl Canvas<'_> {
                 Kind::Track => 0x545361,
                 _ => [0x90d763, 0x9bda64, 0x87d162, 0x96d861][hash as usize % 4],
             };
-            self.tile(4., y, 0., 24., 1.02, ground);
-            // Mark the two verges with a change in value. A continuous
-            // guide line through grass or water reads as a seam under
-            // overhanging trees and stepping stones.
-            if lane.kind != Kind::Bank {
-                for x in [-4.25, 12.25] {
-                    self.tile(x, y, 0., 7.5, 1., shade(ground, 0.82));
-                }
+            (row, lane.kind, hash, ground)
+        });
+        // Overlap neighbouring rows by at least one device pixel. The
+        // antialiased edges of a verge should blend with the adjacent
+        // verge, never with a bright strip of grass underneath.
+        let depth = 1. + (1.35 / (self.ratio * PITCH)).max(0.02);
+        for (row, kind, _, ground) in rows.clone() {
+            let shade = shade(ground, if kind == Kind::Bank { 0.86 } else { 0.82 });
+            for x in [-4.25, 12.25] {
+                self.tile(x, row as f64, 0., 7.7, depth, shade);
             }
-            match lane.kind {
-                Kind::Bank => self.meadow(row, hash, ground),
+        }
+        for (row, kind, hash, ground) in rows.clone() {
+            let y = row as f64;
+            self.tile(4., y, 0., 9., depth, ground);
+            match kind {
+                Kind::Bank => {
+                    for i in 0..9 {
+                        if scatter(hash, i).is_multiple_of(4) {
+                            self.tile(i as f64, y, 0., 1., 1., shade(ground, 1.034));
+                        }
+                    }
+                }
                 Kind::Road => {
                     for edge in [-1, 1] {
                         let v = y + edge as f64 * 0.475;
@@ -123,33 +97,42 @@ impl Canvas<'_> {
                 }
             }
         }
+        // Blooms and grass blades can extend past the far edge of a cell.
+        for (row, kind, hash, ground) in rows {
+            if kind == Kind::Bank {
+                self.meadow(row, hash, ground);
+            }
+        }
     }
     fn sleepers(&mut self, row: f64) {
-        let track = Track::new(self, row);
-        // Leave ballast visible around all four edges of each timber.
-        for i in -18..=18 {
-            let u = i as f64 * 0.5;
-            track.piece(self, (u, 0.), (0.22, 0.90), 0x824737);
-            track.piece(self, (u, -0.02), (0.22, 0.86), 0xd98d53);
-            track.piece(self, (u - 0.097, -0.02), (0.026, 0.86), 0xffbd78);
+        // Use the same local axes as the train, including the camera's
+        // horizontal compression. A screen-space normal tilts the planks
+        // relative to the axles, and projecting the ends separately fans them.
+        for i in -16..=32 {
+            let at = self.project(i as f64 * 0.5, row, 0.);
+            if !(-16.0..376.0).contains(&at.0) || at.1 < -18. || at.1 > self.height + 18. {
+                continue;
+            }
+            self.figure(at, row, Asset::Sleeper, Rect(-14., -17., 28., 34.), |m| {
+                let board = Pose::new().at(0., 0., TIMBER_HEIGHT / 2.);
+                m.solid(board, (0.206, 0.87, TIMBER_HEIGHT), 0.009, 0xce844e);
+            });
         }
     }
 
     pub(super) fn rails(&mut self, row: f64, phase: u64) {
-        let track = Track::new(self, row);
         let warning = phase < WARNING - 250;
-        for v in [-0.215, 0.215] {
+        for y in [row - 0.215, row + 0.215] {
             if warning {
                 let glow = ((WARNING - 250 - phase) as f64 / 175.).min(1.);
-                track.piece(self, (0., v), (20., 0.12 + 0.16 * glow), 0xff493e);
-                track.piece(self, (0., v), (20., 0.12 + 0.04 * glow), 0xff9b56);
+                self.tile(4., y, TIMBER_HEIGHT, 24., 0.12 + 0.16 * glow, 0xff493e);
+                self.tile(4., y, TIMBER_HEIGHT, 24., 0.12 + 0.04 * glow, 0xff9b56);
             }
             let steel = if warning { CREAM } else { 0xb9c9ce };
-            track.piece(self, (0., v), (20., 0.12), INK);
-            track.piece(self, (0., v - 0.025), (20., 0.074), steel);
+            self.tile(4., y, TIMBER_HEIGHT, 24., 0.12, INK);
+            self.tile(4., y + 0.025, TIMBER_HEIGHT, 24., 0.074, steel);
         }
     }
-
     pub(super) fn world(&mut self, g: &Game, layout: Layout) {
         let (first, last) = self.visible_rows(g);
         for row in first.max(0)..=last {
