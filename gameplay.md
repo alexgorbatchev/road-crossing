@@ -92,7 +92,9 @@ Choose one of the three speeds for each road with equal probability. Each speed 
 
 Start each attempt with a fresh seed. The same seed and timed inputs, including time spent watching before the first move, should yield the same course, motion and result. Generate rows ahead of the camera and keep the timing of visible lanes stable.
 
-Separate groups with at least one grassy rest row. Give the first track a clear bank on both sides. At the speed cap, vary direction, spacing, vehicle mix and the timing of adjacent lanes.
+Separate groups with at least one grassy rest row. Introduce logs on row 16 and stepping stones on row 17. Keep each river one or two rows wide. Leave at least four dry rows between rivers and allow at most three water rows in any 15 consecutive rows, including across level boundaries.
+
+Give the first track a clear bank on both sides. At the speed cap, vary direction, spacing, vehicle mix and the timing of adjacent lanes.
 
 For each group, check that a player can reach the next rest row from every accessible approach tile, with sideways movement and waiting allowed. Include blockers, moving supports, the hop duration and train warnings in the check. Require a route within eight seconds from arrival with a window of at least 300 ms to begin the crossing. Reject impossible groups and substitute an open bank if generation runs out of candidates. Never require a blind jump into a lane outside the camera.
 

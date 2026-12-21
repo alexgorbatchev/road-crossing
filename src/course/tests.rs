@@ -13,6 +13,33 @@ fn lane(kind: Kind, speed: f64, centers: &[f64], len: f64) -> Lane {
     }
 }
 
+impl Course {
+    // Reproduce the positions and clocks of recorded approaches regardless
+    // of how often the random course now chooses a track or a river.
+    pub(crate) fn place_tracks(&mut self, tracks: &[(i32, f64, u64)]) {
+        for row in &mut self.rows {
+            *row = Lane::bank(0, row.decor);
+        }
+        for &(row, speed, phase) in tracks {
+            let i = (row - self.base) as usize;
+            self.rows[i] = Lane {
+                kind: Track,
+                speed,
+                phase,
+                ..Lane::bank(0, 0)
+            };
+        }
+    }
+
+    pub(crate) fn place_stones(&mut self, row: i32) {
+        self.rows[(row - self.base) as usize] = lane(Stones, 0., &[0., 2., 4., 6., 8.], 1.);
+    }
+
+    pub(crate) fn place_logs(&mut self, row: i32) {
+        self.rows[(row - self.base) as usize] = lane(Logs, 0.8, &[2.6], 3.5);
+    }
+}
+
 fn one_lane(lane: Lane) -> Game {
     let mut g = Game::new(11, Settings::default());
     g.course.rows[1] = lane;
@@ -328,6 +355,40 @@ fn generated_routes_play_through_the_cap() {
         }
         assert!(g.course.rows.len() < 90);
     }
+}
+
+#[test]
+fn rivers_are_spaced_and_bounded_across_level_boundaries() {
+    let mut later_logs = false;
+    let mut later_stones = false;
+    let mut later_pair = false;
+    for seed in 0..16 {
+        let mut course = Course::new(seed);
+        let mut last_water = None;
+        for row in 0..150 {
+            course.prepare(row);
+            let wet = |i| matches!(course.lane(i).kind, Logs | Stones);
+            if !wet(row) {
+                continue;
+            }
+            if row > 30 {
+                later_logs |= course.lane(row).kind == Logs;
+                later_stones |= course.lane(row).kind == Stones;
+                later_pair |= wet(row - 1);
+            }
+            let count = ((row - 14).max(0)..=row).filter(|&i| wet(i)).count();
+            assert!(count <= 3, "seed {seed}, {count} water rows through {row}");
+            if let Some(last) = last_water {
+                if row == last + 1 {
+                    assert!(!wet(row - 2), "seed {seed}, three wet rows through {row}");
+                } else {
+                    assert!(row - last >= 5, "seed {seed}, rivers at {last} and {row}");
+                }
+            }
+            last_water = Some(row);
+        }
+    }
+    assert!(later_logs && later_stones && later_pair);
 }
 
 #[test]

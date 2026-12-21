@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    course::{PERIOD, WARNING},
+    course::{Kind, PERIOD, TRAIN_SPEED, WARNING},
     game::{Cause, Direction, Mode},
 };
 
@@ -48,6 +48,43 @@ fn projection_retains_the_step_lane_incline_and_visible_edges() {
             let (l, top) = c.project(-0.5, d as f64 / 10., 0.);
             let (r, bottom) = c.project(8.5, d as f64 / 10., 0.);
             assert!(l > 0. && r < 360. && top > 100. && bottom < c.height - 38.);
+        }
+    }
+}
+
+#[test]
+fn sleepers_stay_square_to_the_rails_across_the_screen_during_scroll() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    c.surface = Pixmap::new(720, 1280).unwrap();
+    c.ratio = 2.;
+    let mut g = Game::new(7, Default::default());
+    g.score = 30;
+    g.course.prepare(g.score);
+    assert_eq!(g.course.lane(31).kind, Kind::Track);
+    // Sample both ends of each tie before the rails are laid over it.
+    // The direction normal to the track is (-SLOPE, 1) in screen space.
+    for camera in [21., 25.25, 30., 31.5, 35.] {
+        c.camera = camera;
+        c.terrain(&g);
+        for i in -14..36 {
+            let (u, v) = c.project(i as f64 * 0.44, 31., 0.);
+            if !(10.0..350.).contains(&u) {
+                continue;
+            }
+            for across in [-9.5, 9.5] {
+                for along in [-5., -2., 2., 5.] {
+                    let x = ((u + along - SLOPE * across) * c.ratio) as usize;
+                    let y = ((v + across + SLOPE * along) * c.ratio) as usize;
+                    let p = c.surface.pixels()[720 * y + x];
+                    let wood = (p.blue(), p.green(), p.red()) == (0x77, 0x58, 0x56);
+                    assert_eq!(
+                        wood,
+                        along.abs() < 3.,
+                        "camera {camera}, tie {i} at {x},{y}"
+                    );
+                }
+            }
         }
     }
 }
@@ -319,16 +356,22 @@ fn short_view_keeps_the_prompt_clear_of_the_navigation_bar() {
     );
 }
 
+fn fixed_scene(score: i32, tracks: &[(i32, f64, u64)]) -> Game {
+    let mut g = Game::new(1, Default::default());
+    g.started = true;
+    g.score = score;
+    g.y = score as f64;
+    g.course.prepare(g.score);
+    g.course.place_tracks(tracks);
+    g.time = PERIOD;
+    g
+}
+
 #[test]
 fn signal_feet_clear_the_sleeper_ends_and_far_warnings_clear_the_score() {
     // Three simultaneous approaches in a recorded course. The far one
     // arrives at the bottom of the score panel as the camera settles.
-    let mut g = Game::new(1_797_827_792_733_524_194, Default::default());
-    g.started = true;
-    g.score = 30;
-    g.y = 30.;
-    g.course.prepare(g.score);
-    g.time = PERIOD * 4 - g.course.lane(31).clock(0) + 360;
+    let g = fixed_scene(30, &[(31, 12., 360), (35, -12., 650), (41, 12., 773)]);
     let mut renderer = Renderer::default();
     let frame = renderer.render(&g, PHONE, 720, 1280);
     let pixels = |left: usize, top: usize, width: usize, height: usize, color| {
@@ -495,24 +538,17 @@ fn on_track(frame: &[u8], distance: i32, color: Color) -> usize {
 
 #[test]
 fn a_warning_shows_on_either_side_as_soon_as_the_rail_is_visible() {
-    let right = 1_797_829_096_568_370_129;
-    let left = 1_797_831_236_405_737_301;
+    let right = -TRAIN_SPEED;
+    let left = TRAIN_SPEED;
     let mut renderer = Renderer::default();
-    for (seed, row, score) in [
+    for (speed, row, score) in [
         (right, 31, 15),
         (right, 31, 16),
         (right, 91, 75),
         (left, 31, 15),
         (left, 31, 16),
     ] {
-        let mut g = Game::new(seed, Default::default());
-        g.started = true;
-        g.score = score;
-        g.y = score as f64;
-        g.course.prepare(score);
-        let lane = g.course.lane(row);
-        assert_eq!(lane.speed < 0., seed == right);
-        g.time = PERIOD * 4 - lane.clock(0) + 105;
+        let g = fixed_scene(score, &[(row, speed, 105)]);
         let frame = renderer.render(&g, PHONE, 720, 1280);
         let on_rail = |color| on_track(&frame, row - score, color);
         assert!(on_rail(0xc92244) > 700, "arrows at score {score}");
@@ -522,14 +558,10 @@ fn a_warning_shows_on_either_side_as_soon_as_the_rail_is_visible() {
 
 #[test]
 fn distant_signal_does_not_cover_a_second_approach_from_the_same_side() {
-    // At 10.9s both trains approach from the right. The nearer mast stands
+    // Both trains approach from the right. The nearer mast stands
     // on a narrow verge, almost level with the lower edge of the header.
-    let mut g = Game::new(1, Default::default());
-    g.course.prepare(43);
-    g.score = 43;
-    g.y = 43.;
-    g.started = true;
-    g.time = 10900;
+    let mut g = fixed_scene(43, &[(46, 12., 699), (56, -12., 5), (59, -12., 2169)]);
+    g.course.place_stones(55);
     let mut renderer = Renderer::default();
     let frame = renderer.render(&g, PHONE, 720, 1280);
     let count = |color| {
@@ -554,12 +586,16 @@ fn distant_signal_does_not_cover_a_second_approach_from_the_same_side() {
 
 #[test]
 fn three_left_approaches_remain_distinct_at_the_horizon() {
-    let mut g = Game::new(4, Default::default());
-    g.started = true;
-    g.score = 37;
-    g.y = 37.;
-    g.time = 4324;
-    g.course.prepare(g.score);
+    let mut g = fixed_scene(
+        37,
+        &[
+            (46, 12., 2737),
+            (49, 12., 1008),
+            (51, -12., 4181),
+            (53, 12., 72),
+        ],
+    );
+    g.course.place_stones(48);
     for row in [46, 49, 53] {
         let lane = g.course.lane(row);
         assert!(lane.speed > 0. && lane.clock(g.time) < crate::course::CLEAR);
@@ -583,14 +619,11 @@ fn three_left_approaches_remain_distinct_at_the_horizon() {
 
 #[test]
 fn water_is_visible_around_the_bevels_of_the_first_stone() {
-    // Row 94 of a recorded run. A rectangular shadow used to fill both
+    // At the first river a rectangular shadow used to fill both
     // exposed corners on the near side of the stone in column zero.
-    let mut g = Game::new(1_797_829_096_568_370_129, Default::default());
-    g.score = 90;
-    g.y = 90.;
-    g.course.prepare(90);
-    g.started = true;
-    g.time = 59039;
+    let mut g = fixed_scene(13, &[]);
+    g.course.place_logs(16);
+    g.course.place_stones(17);
     let frame = Renderer::default().render(&g, PHONE, 720, 1280);
     let pixel = |x: usize, y: usize| {
         let p = (y * 720 + x) * 4;

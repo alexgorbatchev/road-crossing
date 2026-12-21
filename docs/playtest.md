@@ -29,7 +29,7 @@ Use `dist/road-crossing-arm64-v8a.apk` on ARM64. The capture recipe needs `agent
 adb -s "$SERIAL" logcat -d -s gpui-android | grep 'Run seed=' | tail -1
 ```
 
-The launch log gives the course seed and start time in Unix milliseconds. When reproducing a failure in a Rust test, create the game with the same seed and initial best. Advance the simulation by elapsed **foreground** milliseconds between gestures, including the time spent watching the start. Replay taps at release and swipes when they cross 24 dp. Use the pause and resume actions to preserve the countdown. A retry draws another seed from the previous one.
+The launch log gives the course seed and start time in Unix milliseconds. When reproducing a failure in a Rust test, use the same game revision, seed and initial best. Changes to course generation can give the same seed a different route. Advance the simulation by elapsed **foreground** milliseconds between gestures, including the time spent watching the start. Replay taps at release and swipes when they cross 24 dp. Use the pause and resume actions to preserve the countdown. A retry draws another seed from the previous one.
 
 `just test` runs the host suite. Use `just test-affected <base-commit>` for local changes. For coverage, install cargo-llvm-cov and the llvm-tools-preview rustup component, then run `just coverage`. This checks the host library against 90% line and function thresholds. Android input delivery, lifecycle, GPUI presentation, file persistence and AAudio output need the device checks below.
 
@@ -40,10 +40,12 @@ The [recording measurements](measurements.md) calibrate the camera and cadence. 
 | Check | Target and reason |
 | --- | --- |
 | Projection | At 720 × 1280 a forward step from the center moves 24 px right and 44.616 px up before camera motion. A slope of 0.266 gives 51 px between rows at a fixed horizontal position. Reduce lateral drift in the distance so both edges of the nine-column strip stay visible. |
+| Tracks | Compare the ties at both edges of the screen and in the center while scrolling. Each tie should stay perpendicular to both rails. Project the center of each tie once so the changing width of distant rows cannot skew its ends. |
 | Character | Use the center of the paws for support and a half-tile square for collisions. The ears, pack and tail extend beyond this footprint. Rotate the head ahead of the body and carry the tail through the turn. Check the silhouette at takeoff, 100 ms and 200 ms. |
 | Movement | A 200 ms arc and 67 ms recovery preserve the eight-frame rhythm at 30 fps. Buffer just one move in the last 100 ms. The 350 ms camera ease continues from the current view when hops overlap it. |
 | Traffic | Check the complete moving rectangles in relative coordinates, including during recovery. A four-tile bumper gap at five tiles/s leaves 700 ms after subtracting the player width. Two hops occupy the lane for 327 ms, leaving a 373 ms window. |
 | Generation | The pattern repeats every 6.5 s. Check candidate launches every 25 ms and certify the entire following 300 ms interval. Include sideways steps and recovery. Every reachable starting tile and arrival time must admit a crossing within eight seconds. After 16 failed candidates the generator adds an open bank. |
+| Rivers | Count both logs and stones. Check every span of 15 rows for at most three water rows, with at least four dry rows between separate rivers. This keeps roads prominent even when two levels meet. With seeds 0–255 over rows 15–149, the revised mix reduced water from 9,861 to 3,694 of 34,560 rows. |
 | Difficulty | The banks at rows 15 and 30 lead into the first logs and train track respectively. Check the level banner only once on retreat and return. Normal traffic crosses nine tiles in 4.5 s at level 1 and 2 s from level 6. Speeds cap at row 75. Row 90 advances to level 7 without accelerating existing traffic. |
 | Signals | The first bell leads entry by 1.5 s. The second follows 500 ms later. The rails lose their glow 250 ms before entry. The light and direction stay on until the tail clears 1.75 s after entry. Warnings sound from two rows behind the highest safe landing through seven ahead. For a distant mast hidden by the score or screen edge, a light and arrow follow the slope of that track. Check that the arrow stays clear of adjacent tracks. |
 

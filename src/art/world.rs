@@ -72,11 +72,7 @@ impl Canvas<'_> {
                         self.tile(4., y + offset, 0., 24., 0.078, shade(ground, 0.966));
                     }
                 }
-                Kind::Track => {
-                    for i in -14..36 {
-                        self.tile(i as f64 * 0.44, y, 0., 0.24, 0.94, 0x775856)
-                    }
-                }
+                Kind::Track => self.sleepers(y),
                 Kind::Logs | Kind::Stones => {
                     if !matches!(g.course.lane(row + 1).kind, Kind::Logs | Kind::Stones) {
                         self.tile(4., y + 0.434, 0., 24., 0.133, 0x15688b);
@@ -87,6 +83,22 @@ impl Canvas<'_> {
                     }
                 }
             }
+        }
+    }
+    fn sleepers(&mut self, row: f64) {
+        // Project the centre once. Projecting each end separately makes
+        // the ties fan out as the lane width and camera drift change.
+        let w = 0.12 * self.span(row);
+        let h = 0.47 * PITCH / (1. + SLOPE * SLOPE);
+        for i in -14..36 {
+            let (x, y) = self.project(i as f64 * 0.44, row, 0.);
+            let corner =
+                |along: f64, across: f64| (x + along - SLOPE * across, y + SLOPE * along + across);
+            self.polygon(
+                &[corner(-w, -h), corner(w, -h), corner(w, h), corner(-w, h)],
+                0x775856,
+                255,
+            );
         }
     }
     pub(super) fn world(&mut self, g: &Game, layout: Layout) {

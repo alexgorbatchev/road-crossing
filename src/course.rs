@@ -342,13 +342,33 @@ impl Course {
             self.base += 1
         }
     }
+    fn river_fits(&self, pending: &[Kind]) -> bool {
+        // Count both accepted rows and the unfinished group. A level
+        // boundary is a bank, but it doesn't reset the 15-row limit.
+        let mut recent = pending
+            .iter()
+            .rev()
+            .copied()
+            .chain(self.rows.iter().rev().map(|lane| lane.kind))
+            .take(14)
+            .map(|kind| matches!(kind, Logs | Stones));
+        if recent.clone().filter(|&wet| wet).count() >= 3 {
+            return false;
+        }
+        if recent.next() == Some(true) {
+            // A second row can finish this river.
+            recent.next() != Some(true)
+        } else {
+            // A new river needs four intervening dry rows.
+            !recent.take(3).any(|wet| wet)
+        }
+    }
     fn group(&mut self) {
         let row = self.base + self.rows.len() as i32;
         let level = 1 + row as u32 / 15;
         let within = row % 15;
-        let rng = &mut self.rng;
         if within == 0 {
-            self.rows.push_back(Lane::bank(0, rng.next_u32()));
+            self.rows.push_back(Lane::bank(0, self.rng.next_u32()));
             return;
         }
         let max = match level {
@@ -356,18 +376,23 @@ impl Course {
             3 | 4 => 3,
             _ => 4,
         };
-        let count = (1 + rng.pick(max)).min((15 - within) as u32) as usize;
+        let count = (1 + self.rng.pick(max)).min((15 - within) as u32) as usize;
         let mut kinds = vec![];
         for _ in 0..count {
             let kind = match level {
                 1 => Road,
-                2 => [Road, Logs, Stones][rng.pick(3) as usize],
-                _ => [Road, Road, Logs, Stones, Track][rng.pick(5) as usize],
+                2 => [Road, Road, Road, Road, Logs, Stones][self.rng.pick(6) as usize],
+                _ => match self.rng.pick(10) {
+                    0 => Logs,
+                    1 => Stones,
+                    2 | 3 => Track,
+                    _ => Road,
+                },
             };
-            kinds.push(if kind == Track && kinds.contains(&Track) {
-                Road
-            } else {
-                kind
+            kinds.push(match kind {
+                Track if kinds.contains(&Track) => Road,
+                Logs | Stones if !self.river_fits(&kinds) => Road,
+                _ => kind,
             });
         }
         if level == 2 && within == 1 {
@@ -376,6 +401,7 @@ impl Course {
         if level == 3 && within == 1 {
             kinds = vec![Track]
         }
+        let rng = &mut self.rng;
         let open = within + kinds.len() as i32 == 15 || row == 31;
         let blocks = if open {
             0
