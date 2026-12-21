@@ -1,6 +1,6 @@
 # Road Crossing gameplay
 
-**Design proposal for the single-player Android game.** The current build opens an empty window. This document describes the intended play experience and gives developers and testers a common set of rules. All timing, distance and difficulty values are starting points for playtesting.
+**Single-player Android design.** The current build opens an empty window. These rules describe the intended game. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. Controls, hitboxes, level progression, scoring and sounds are design decisions for playtesting.
 
 ## The objective
 
@@ -12,6 +12,8 @@ Start on a grassy bank. Watch the lanes ahead, find a gap and tap to hop. Someti
 
 Open the game in portrait orientation. The starting view shows the course, a single player character, a score of zero, the saved best and a short prompt to tap or swipe. Traffic and water move while you watch. The character is safe until the first move. The first valid gesture both starts the run and moves the character.
 
+The whole game surface acts as an invisible controller. A tap near the bottom corner does the same thing as a tap over the character or score. Players can swipe anywhere on the playfield and keep their thumbs clear of approaching hazards. Show no joystick, direction buttons or touch zones. Only a pause button in the upper corner intercepts game touches. Keep its 48 × 48 dp target clear of the score, cutout and system bars. Android retains its system gestures. Put the sound toggle in the pause menu.
+
 | Gesture | Result |
 | --- | --- |
 | Tap anywhere on the playfield | Hop one row forward. |
@@ -22,11 +24,11 @@ Open the game in portrait orientation. The starting view shows the course, a sin
 
 Directions follow the grid. Up means toward the far bank even though the lanes slope across the display. The character faces the last accepted direction. There are no diagonal moves, double jumps or automatic repeated hops.
 
-- Track the first finger only. Ignore additional fingers until all fingers lift. A cancelled touch does nothing.
-- A release within 250 ms with less than 24 dp of travel counts as a tap. A longer stationary press does nothing.
-- Crossing 24 dp commits one swipe immediately. Use the larger displacement from the starting point, favoring vertical movement on a tie. Lifting that finger cannot also trigger a tap.
-- A touch that starts on a menu or sound control belongs to that control. Closing an overlay never moves the character.
-- Each hop takes 160 ms. Accept one queued direction during the last 80 ms. Keep the first one, discard later inputs and validate the queued move from the actual landing position. Clear the queue on pause, loss or restart.
+- Track the first finger only. Ignore additional fingers until all fingers lift. Cancellation discards any uncommitted gesture. A move already launched completes normally.
+- A release within 250 ms counts as a tap if the finger stayed less than 24 dp from its starting point. A longer stationary press does nothing.
+- Reaching 24 dp of straight-line displacement commits one swipe immediately. Use the axis with the larger absolute displacement, favoring vertical movement on a tie. Lifting that finger cannot also trigger a tap.
+- A touch belongs to the surface where it starts. Dragging across pause during a swipe cannot open the menu. On pause, resume, loss or retry, discard unfinished gestures and wait for all fingers to lift before accepting new input.
+- Use a 200 ms hop followed by 67 ms of recovery on the landing tile. The fastest repeat interval is 267 ms, close to the observed eight-frame bursts. Ignore moves committed in the first 167 ms after takeoff. During the remaining 100 ms, queue the first direction and discard later inputs. At 267 ms validate the queued move from the current position and launch it if legal. A log carries its rider during recovery. Vehicle contact and drift still apply. Clear the queue on pause, loss or restart.
 
 ## Space and movement
 
@@ -34,7 +36,7 @@ The playable strip is nine tiles wide. Column centers run from 0 to 8. The outsi
 
 A hop follows a low arc, rising half a tile at its midpoint. Its ground position moves linearly. The arc communicates the move and gives no protection from vehicles. A shadow marks the ground position. Trees, rocks, the side edges and the rear limit block moves before takeoff. A blocked move gives a short bump and leaves the character in place. It never spends a point or starts the run.
 
-After a safe landing, ease the camera toward the highest row reached over 200 ms. Keep that row roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. The camera never scrolls backward. The lowest reachable row is the higher of row 0 and the highest safe row minus two. Scenery outside the strip is decorative.
+After a safe landing, ease the camera toward the highest row reached over 350 ms. If another landing advances the target, continue smoothly from the current view. Keep that row roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. The camera never scrolls backward. The lowest reachable row is the higher of row 0 and the highest safe row minus two. Scenery outside the strip is decorative.
 
 ## Reading each lane
 
@@ -47,13 +49,17 @@ After a safe landing, ease the camera toward the highest row reached over 200 ms
 
 ### Roads
 
-Each road row carries one direction of traffic. Cars are 1.4 tiles long, trucks 2.6. Both are 0.8 tiles deep. Leave at least 2.4 tiles between the back of one vehicle and the front of the next. Vehicles enter from beyond the visible edge and leave completely before recycling. They never reverse, overtake or appear inside the playable strip.
+Each road row carries one direction of traffic. Cars are 1.4 tiles long, trucks 2.6. Both are 0.8 tiles deep. Vehicles enter from beyond the visible edge and leave completely before recycling. They never reverse, overtake or appear inside the playable strip.
 
 Use a square player footprint 0.5 tiles on each side, centered on the ground position. Check the moving footprint against the entire vehicle body throughout each simulation step. Positive overlap on both axes is a hit. Touching edges alone is safe. Ignore shadows, lights, exhaust and overhanging decorations. Test the path between positions so a fast vehicle cannot skip through the player during a slow frame.
 
+For a lane moving at speed `v` in tiles per second, use a minimum bumper gap of `max(2.4, 0.5 + 0.7 × v)` tiles. Add a seeded random distance from 0 to 1.5 tiles to each gap. The time between successive front bumpers passing a fixed point equals the leading vehicle's length plus the gap, divided by speed.
+
+At the speed cap of five tiles per second, the minimum gap is four tiles. Subtract the player's half-tile width and the clear opening lasts 700 ms. Two consecutive forward hops overlap the lane for 130 ms on entry, 67 ms during recovery and 130 ms on exit. This leaves 373 ms to time the first hop across an isolated road. Adjacent lanes still need a separate route check.
+
 ### Rivers
 
-Logs are two to four tiles long and move with the row's current. Adjacent rows can flow in opposite directions. Fixed stepping stones occupy one tile. Keep fixed and moving supports in separate rows so logs cannot pass through stones.
+Logs are two to four tiles long and move with the row's current. Leave one to two tiles of water between successive logs. Adjacent rows can flow in opposite directions. Fixed stepping stones occupy one tile. Keep fixed and moving supports in separate rows so logs cannot pass through stones.
 
 At touchdown, use the center of the player's feet and the support's position at that instant. The center must fall inside the support, at least 0.1 tile from both ends. The exact margin counts as safe. Water beneath an airborne hop is harmless.
 
@@ -63,21 +69,30 @@ Take off from the actual carried position. Once airborne, the character stops in
 
 ### Railways
 
-A striped signal stands beside each track outside the playable columns. The light flashes red, a directional arrow appears and a bell sounds 1.5 seconds before the train's nose reaches the strip. The train is 12 tiles long, 0.9 tile deep and travels at 12 tiles per second. Apply the same moving contact rule as road traffic. The signal stays lit until the tail clears the strip. Allow at least three seconds of clear track before the next warning. A train can approach from either side, with the arrow matching the next approach.
+A striped signal stands beside each track outside the playable columns. The light flashes red, the rails glow, a directional arrow appears and a bell sounds 1.5 seconds before the train's nose reaches the strip. The train is 12 tiles long, 0.9 tile deep and travels at 12 tiles per second. Apply the same moving contact rule as road traffic.
+
+The red glow on the rails fades 250 ms before entry. Keep the signal and arrow visible until the tail clears the strip, 1.75 seconds after entry. Allow at least three seconds of clear track before the next warning on that row. A train can approach from either side, with the arrow matching the next approach.
 
 ## Course and difficulty
 
-Start each attempt with a fresh seed. The same seed and timed inputs should yield the same course, motion and result. Generate rows ahead of the camera and keep the timing of visible lanes stable. Never speed up a vehicle already on screen because the score changed.
+Each level spans 15 rows. Start at level 1. Landing safely on row 15 starts level 2, row 30 starts level 3, and so on. Display the level beside the score. The level equals one plus the score divided by 15, rounded down. Crossing a boundary gives a short level indicator while play continues. Retreating never lowers the level or triggers another announcement.
 
-| Rows | Course | Road speed in tiles/s | Log speed in tiles/s |
-| --- | --- | --- | --- |
-| 0–2 | Open grass for learning the controls | — | — |
-| 3–14 | One or two roads at a time with grass between groups | 1.5–2.5 | — |
-| 15–29 | Add rivers of one or two rows and fixed stones | 2–3.5 | 0.6–1.0 |
-| 30–59 | Add trains and groups of up to three hazardous rows | 2.5–4.5 | 0.8–1.4 |
-| 60 onward | Mix all terrain in groups of up to four hazardous rows | 3–5 | 1–1.8 |
+Rows 0–2 are open grass. Make every subsequent multiple of 15 a safe bank. End each hazard group before that bank. Assign speeds by row when generating lanes, including lanes visible ahead. Crossing a boundary never accelerates a vehicle already on screen.
 
-Separate groups with at least one grassy rest row. Give the first track a clear bank on both sides. Cap difficulty at the final band. Variety comes from direction, spacing, vehicle mix and the relative timing of adjacent lanes.
+| Level | Rows | Course | Road speeds in tiles/s, slow / normal / fast | Log speed in tiles/s |
+| --- | --- | --- | --- | --- |
+| 1 | 0–14 | One or two roads between banks | 1.5 / 2 / 2.5 | — |
+| 2 | 15–29 | Add rivers of one or two rows and fixed stones | 2 / 2.5 / 3 | 0.6–1.0 |
+| 3 | 30–44 | Introduce trains and groups of up to three hazards | 2.5 / 3 / 3.5 | 0.8–1.2 |
+| 4 | 45–59 | Mix roads and rivers around tracks | 3 / 3.5 / 4 | 1.0–1.4 |
+| 5 | 60–74 | Allow up to four hazards between banks | 3.5 / 4 / 4.5 | 1.2–1.6 |
+| 6 onward | 75 onward | Vary the sequence and direction at capped speeds | 4 / 4.5 / 5 | 1.4–1.8 |
+
+Choose one of the three speeds for each road with equal probability. Each speed increases by 0.5 tile/s per level through level 6. Some lanes are deliberately slower than their neighbors. At normal speed, the front bumper takes 4.5 seconds to cross the nine-tile strip at level 1 and 2 seconds at level 6. Train warnings keep the same lead time at every level.
+
+Start each attempt with a fresh seed. The same seed and timed inputs, including time spent watching before the first move, should yield the same course, motion and result. Generate rows ahead of the camera and keep the timing of visible lanes stable.
+
+Separate groups with at least one grassy rest row. Give the first track a clear bank on both sides. At the speed cap, vary direction, spacing, vehicle mix and the timing of adjacent lanes.
 
 For each group, check that a player can reach the next rest row from every accessible approach tile, with sideways movement and waiting allowed. Include blockers, moving supports, the hop duration and train warnings in the check. Require a route within eight seconds from arrival with a window of at least 300 ms to begin the crossing. Reject impossible groups and substitute an open bank if generation runs out of candidates. Never require a blind jump into a lane outside the camera.
 
@@ -85,22 +100,39 @@ For each group, check that a player can reach the next rest row from every acces
 
 The score equals the greatest row number reached **alive at touchdown**. Moving sideways, riding a log, waiting, retreating and revisiting a row give no points. For example, landing on rows 1, 2, 1, 2 and 3 produces scores of 1, 2, 2, 2 and 3. If a truck hits the player on the way to row 4, the final score stays at 3.
 
-Resolve movement and consequences in time order. At the same instant, resolve vehicle contact and drifting out of bounds first, then landing support, then score, then queued input. A fatal landing never awards a point. A later collision on a previously safe row keeps the point already earned.
+Resolve movement and consequences in time order. When events coincide, check vehicle contact and drifting out of bounds first, then landing support, then score. A fatal landing never awards a point. A later collision during recovery keeps the point already earned and cancels any queued move.
 
-Show the current score and personal best above the playfield. Start with a best of zero on a fresh install. Whenever the score exceeds the saved best, update the display and persist the larger value locally. A tie preserves the record. Compare the final score with the best at the start of the run to decide whether to show **New best**. No account or network is required.
+Show the current score, level and personal best over the upper edge of the playfield. Award no bonus for speed, waiting or reaching a level boundary. Start with a best of zero on a fresh install. Whenever the score exceeds the saved best, update the display and persist the larger value locally. A tie preserves the record. Compare the final score with the best at the start of the run to decide whether to show **New best**. No account or network is required.
 
-On loss, stop accepting moves, clear pending input and play one short effect at the impact point. Use a splash for water, a tumble for traffic and a burst of dust for a train. After 500 ms, show the cause, final score, best and **Retry**. Require a fresh touch on Retry so the losing gesture cannot restart the game. Retry returns to the starting bank with a new course, zero score and the saved best intact.
+On loss, stop accepting moves, clear pending input and play one short effect at the impact point. Use a splash for water, a brief squash and scattered particles for traffic and a burst of dust for a train. Keep the surrounding traffic moving during the loss effect. Freeze the score and disable further collisions. After 500 ms, show the cause, final score, best and **Retry**. Require a fresh touch on Retry so the losing gesture cannot restart the game. Retry returns to the starting bank with a new course, zero score and the saved best intact.
 
 ## Pause, interruptions and sound
 
-Pause freezes the hop, camera, traffic, log drift, signals and all gameplay timers. **Resume** continues from the same instant after a three-second visual countdown. **Restart** asks for confirmation before abandoning a live run. Back from the pause menu returns to the countdown. Back from the starting or results screen leaves the game.
+Pause freezes the hop, recovery, camera, traffic, log drift, signals and all gameplay timers. **Resume** returns directly to the safe start if the player has yet to move. In a live run it continues from the same instant after a three-second visual countdown. Ignore gameplay gestures during the countdown. **Restart** asks for confirmation before abandoning a live run. Back from the pause menu has the same effect as Resume. Back from the starting or results screen leaves the game.
 
-Losing focus pauses play immediately. Returning to a live process shows the pause menu. A terminated process starts at the bank on the next launch. Preserve the personal best and sound setting across both cases. Never advance hazards by the time spent away.
+Losing focus pauses play immediately. Returning to an interrupted run shows the pause menu. Returning after a loss keeps the result. A terminated process starts at the bank on the next launch. Preserve the personal best and sound setting across both cases. Never advance hazards by the time spent away.
 
-Use a short hop sound at takeoff, a wood tap on log landings, passing engine sounds near roads, a bell before trains and a distinct loss sound for each hazard. Play a brief chime the first time a run beats the previous best. Give warnings priority over routine movement sounds. Stop loops on pause or loss. Resume only sounds that still apply, without replaying past cues. The sound control silences all game audio immediately. Every warning also has a visible cue.
+Use original sounds. The recorded mix does not isolate individual effects. Start with sound on, respect the device media volume and remember the last mute choice.
+
+| Trigger | Sound and timing | Visible cue |
+| --- | --- | --- |
+| Accepted move | One short rising note at takeoff. A queued move sounds only when launched. | Hop and shadow |
+| Blocked move | Quiet low tap instead of a hop | Brief bump |
+| Safe landing | Wood knock on a log, light click on a stone, soft step on land | Landing compression |
+| Traffic | Fade the nearest engine in within two rows and pan it across the lane | Moving vehicle |
+| Drifting toward the edge | One warning tick on entering the outer tile. Rearm after leaving it. | Outward arrow |
+| Train | Bell at warning onset and 0.5 s later. Rumble from entry through tail clearance. | Red rails, signal and arrow |
+| First new best of the run | One short chime at the scoring landing | Best value highlights |
+| Loss | One splash, thud or train impact immediately on loss | Hazard-specific effect and result |
+
+Give loss and warnings priority over movement and engine sounds. Stop loops on pause or loss. Resume only sounds that still apply, without replaying past cues. Muting silences all game audio immediately.
 
 ## Playtest checks
 
+- Tap near each corner and over the score. Confirm one forward hop everywhere except the pause target. Start a swipe outside pause and drag through it. Confirm the menu stays closed.
+- Submit a second move 150 ms after takeoff and then another at 180 ms. Only the latter should launch at 267 ms. Repeat with a pause at 220 ms and confirm the queued move is discarded.
+- Reach row 15, retreat and return. Confirm level 2 appears once, the best stays at 15 on a fresh install and nearby vehicles maintain speed. Cross rows 75 and 90 to verify that the level advances from 6 to 7 while the speed cap stays fixed.
+- Time a normal lane across the full strip in levels 1 and 6. Expect 4.5 and 2 seconds. Check a four-tile gap in the fastest lane and verify the 373 ms start window.
 - Tap once, then hold. Confirm one move and no repeat. Swipe while landing and confirm at most one additional hop.
 - Try to enter a tree, move beyond the left edge and retreat three rows. Confirm each forbidden move leaves the score and position unchanged.
 - Cross a lane as a truck passes between rendered frames. A hit during the hop must count even if both endpoints are clear.
