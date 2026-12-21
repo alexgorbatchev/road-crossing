@@ -126,11 +126,15 @@ impl Canvas<'_> {
         if g.bump_until > g.time {
             u += ((g.bump_until - g.time) as f64 / 14.).sin() * 2.
         }
-        let mut m = Model::new(self, (u, v), y, Rect(-37., -53., 74., 77.), 4);
+        self.courier_model(g, (u, v), scale).draw(self);
+    }
+
+    pub(super) fn courier_model(&mut self, g: &Game, at: Point, scale: f64) -> Model {
+        let mut m = Model::for_canvas(self, at, g.y, Rect(-37., -53., 74., 77.), 4);
         m.compress(scale);
         m.cast(g.height());
         draw_courier(&mut m, g);
-        m.draw(self);
+        m
     }
 }
 

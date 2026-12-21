@@ -2933,6 +2933,7 @@ dependencies = [
  "image",
  "log",
  "ndk",
+ "rayon-core",
  "tiny-skia",
  "ttf-parser",
 ]

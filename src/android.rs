@@ -5,7 +5,10 @@ use crate::{
     playback::{self, Playback},
 };
 use android_activity::AndroidApp;
-use gpui::{AppContext, Context, IntoElement, Render, RenderImage, Styled, Window, canvas};
+use gpui::{
+    AppContext, Bounds, Context, IntoElement, Render, RenderImage, Styled, Window, canvas, point,
+    px,
+};
 use gpui_mobile::android::{host, jni};
 use std::{
     fs,
@@ -56,6 +59,54 @@ extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
     0
 }
 
+// Each single-frame strip has a stable atlas slot. Retire only one slot
+// at a time, so neighbouring strips keep their atlas texture alive.
+const BAND_HEIGHT: u32 = 64;
+
+#[derive(Default)]
+struct Bands {
+    slots: Vec<gpui::ImageId>,
+}
+impl Bands {
+    fn paint(
+        &mut self,
+        window: &mut Window,
+        bounds: Bounds<gpui::Pixels>,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+    ) {
+        let scale = window.scale_factor();
+        let logical = |n: u32| px(n as f32 / scale);
+        let stride = width as usize * 4;
+        let count = height.div_ceil(BAND_HEIGHT) as usize;
+        for (i, data) in pixels.chunks(stride * BAND_HEIGHT as usize).enumerate() {
+            let rows = (data.len() / stride) as u32;
+            let buffer = image::RgbaImage::from_raw(width, rows, data.to_vec())
+                .expect("one BGRA pixel per sample");
+            let mut strip = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
+            if let Some(&id) = self.slots.get(i) {
+                // drop_image identifies an atlas entry by ID and frame index.
+                // Reuse this single-frame handle to retire rows lost on resize.
+                while self.slots.len() > count {
+                    Arc::get_mut(&mut strip).unwrap().id = self.slots.pop().unwrap();
+                    let _ = window.drop_image(strip.clone());
+                }
+                Arc::get_mut(&mut strip).unwrap().id = id;
+                let _ = window.drop_image(strip.clone());
+            } else {
+                self.slots.push(strip.id);
+            }
+            let y = i as u32 * BAND_HEIGHT;
+            let band = Bounds::new(
+                bounds.origin + point(px(0.), logical(y)),
+                gpui::size(logical(width), logical(rows)),
+            );
+            let _ = window.paint_image(band, band, Default::default(), strip, 0, false);
+        }
+    }
+}
+
 struct Root {
     renderer: Renderer,
     playback: Playback,
@@ -63,7 +114,7 @@ struct Root {
     last: Instant,
     file: PathBuf,
     stored: String,
-    image: Option<Arc<RenderImage>>,
+    bands: Bands,
 }
 impl Root {
     fn new(file: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -101,7 +152,7 @@ impl Root {
             last: Instant::now(),
             file,
             stored,
-            image: None,
+            bands: Bands::default(),
         }
     }
     fn tick(&mut self, now: Instant) {
@@ -118,6 +169,7 @@ impl Root {
                 // Both lifecycle events can arrive before the next rendered
                 // frame. Discard the old stream before lifting its mute.
                 self.playback.update(&self.session.game, false);
+                self.renderer.release_frame();
             }
         }
         self.session.handle(event);
@@ -146,7 +198,7 @@ impl Root {
     }
 }
 impl Render for Root {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
         self.session.layout.w = f32::from(size.width).max(1.) as f64;
         self.session.layout.h = f32::from(size.height).max(1.) as f64;
@@ -157,18 +209,19 @@ impl Render for Root {
         let scale = window.scale_factor();
         let w = (f32::from(size.width) * scale).round().max(1.) as u32;
         let h = (f32::from(size.height) * scale).round().max(1.) as u32;
-        let scene = self
-            .renderer
-            .render(&self.session.game, self.session.layout, w, h);
-        let buffer = image::RgbaImage::from_raw(w, h, scene).expect("one BGRA pixel per sample");
-        let frame = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
-        if let Some(previous) = self.image.replace(frame.clone()) {
-            let _ = window.drop_image(previous);
-        }
+        let view = cx.entity();
         canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| {
-                let _ = window.paint_image(bounds, bounds, Default::default(), frame, 0, false);
+            move |bounds, (), window, cx| {
+                view.update(cx, |root, _| {
+                    let pixels = root
+                        .renderer
+                        .frame(&root.session.game, root.session.layout, w, h);
+                    root.bands.paint(window, bounds, pixels, w, h);
+                    if !root.session.animate() {
+                        root.renderer.release_frame();
+                    }
+                });
             },
         )
         .size_full()

@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 bytemuck = "1"
 euclid = "0.22"
+rayon-core = "1"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
 

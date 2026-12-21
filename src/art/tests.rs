@@ -18,6 +18,8 @@ fn board(renderer: &mut Renderer) -> Canvas<'_> {
         scale: 1.,
         height: 640.,
         camera: 0.,
+        time: 0,
+        record: None,
     }
 }
 
@@ -194,6 +196,39 @@ fn depth_testing_is_independent_of_the_order_of_overlapping_solids() {
 }
 
 #[test]
+fn courier_depth_storage_stays_below_a_fifth_of_a_dense_buffer() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    c.ratio = 3.; // 1080 physical pixels across the 360-unit board
+    let mut peak = (0, 0);
+    for dir in [
+        Direction::Up,
+        Direction::Down,
+        Direction::Left,
+        Direction::Right,
+    ] {
+        let mut g = Game::new(44, Default::default());
+        g.started = true;
+        g.facing = dir;
+        g.command(Direction::Up);
+        for dt in [0, 50, 50, 50, 50, 67] {
+            g.advance(dt);
+            let at = c.project(g.x, g.y, g.height());
+            let model = c.courier_model(&g, at, 1. - 0.13 * g.squash());
+            let (bytes, dense) = model.depth_storage();
+            assert!(
+                bytes * 5 <= dense,
+                "{bytes} bytes for {dir:?} at {} ms, dense {dense}",
+                g.time
+            );
+            peak = peak.max((bytes, dense));
+        }
+    }
+    let (bytes, dense) = peak;
+    println!("1080px courier depth storage across 24 samples: peak {bytes} bytes, dense {dense}");
+}
+
+#[test]
 fn courier_changes_silhouette_with_facing_hop_and_landing() {
     let mut renderer = Renderer::default();
     let mut g = Game::new(44, Default::default());
@@ -264,6 +299,38 @@ fn caches_are_deterministic_and_invalidate_at_new_pixel_density() {
     g.y = g.score as f64;
     let transient = renderer.render(&g, Layout { w: 1., ..PHONE }, 2, 640);
     assert_eq!(transient.len(), 2 * 640 * 4);
+}
+
+#[test]
+fn reused_frames_match_fresh_draws_while_moving_pausing_and_resizing() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(128, Default::default());
+    let mut compare = |g: &Game, w, h| {
+        let layout = Layout {
+            h: PHONE.w * h as f64 / w as f64,
+            ..PHONE
+        };
+        let fresh = Renderer::default().render(g, layout, w, h);
+        let frame = renderer.frame(g, layout, w, h);
+        assert!(frame == fresh, "stale pixels at {w}×{h}, t={}", g.time);
+        frame.as_ptr()
+    };
+    let start = compare(&g, 180, 320);
+    g.advance(405);
+    assert_eq!(start, compare(&g, 180, 320));
+    g.command(Direction::Up);
+    g.advance(117);
+    assert_eq!(start, compare(&g, 180, 320));
+    g.pause();
+    compare(&g, 180, 390);
+    compare(&g, 270, 585);
+    g.retry();
+    compare(&g, 270, 585);
+    renderer.release_frame();
+    assert!(renderer.frame.is_none() && renderer.ground.is_none());
+    assert!(!renderer.figures.is_empty());
+    let fresh = Renderer::default().render(&g, PHONE, 270, 480);
+    assert!(renderer.frame(&g, PHONE, 270, 480) == fresh);
 }
 
 #[test]
@@ -380,6 +447,35 @@ fn a_passing_van_hides_the_feet_but_leaves_the_head_visible() {
     };
     assert!((391..403).any(changed));
     assert!(!(422..429).any(changed), "feet or shadow painted on roof");
+}
+
+#[test]
+fn cars_survive_a_traffic_cycle_but_expire_after_the_lane_scrolls_away() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(128, Default::default());
+    g.advance(500);
+    renderer.frame(&g, PHONE, 180, 320);
+    let start = g.time;
+    g.score = 60;
+    g.course.prepare(g.score);
+    g.y = g.score as f64;
+    g.time += PERIOD;
+    renderer.frame(&g, PHONE, 180, 320);
+    let waiting = renderer
+        .figures
+        .iter()
+        .filter(|(id, f)| matches!(id, Asset::Car { .. }) && f.last_seen == Some(start))
+        .count();
+    assert!(waiting > 0);
+    g.time += 1;
+    let expected = Renderer::default().render(&g, PHONE, 180, 320);
+    assert!(renderer.frame(&g, PHONE, 180, 320) == expected);
+    assert!(
+        renderer
+            .figures
+            .values()
+            .all(|f| f.last_seen != Some(start))
+    );
 }
 
 #[test]
@@ -721,6 +817,50 @@ fn water_is_visible_around_the_bevels_of_the_first_stone() {
 }
 
 #[test]
+fn packing_keeps_four_tap_filtering_at_sparse_edges_and_clipped_rows() {
+    let mut layer = Pixmap::new(64, 128).unwrap();
+    for (x, y, color) in [
+        (0, 0, 0xff887766u32),
+        (30, 57, 0x80254117),
+        (31, 57, 0xfffc8139),
+        (31, 58, 0x5a122452),
+        (32, 105, 0xff125887),
+        (63, 127, 0xffb76355),
+    ] {
+        let i = (y * 64 + x) * 4;
+        layer.data_mut()[i..i + 4].copy_from_slice(&color.to_le_bytes());
+    }
+    let image = Figure::new(layer.clone());
+    assert!(image.storage_bytes() < layer.data().len() / 5);
+    // Use the unpacked, row-major bytes as an independent scalar oracle.
+    for (offset, span) in [((0.25, 0.5), 1.), ((-14.31, -52.17), 0.825)] {
+        let mut screen = Pixmap::new(69, 131).unwrap();
+        let shear = SLOPE * (span - 1.);
+        stamp::draw(&mut screen, &image, offset, span, shear);
+        for (i, actual) in screen.data().iter().enumerate() {
+            let x = ((i / 4 % 69) as f64 + 0.5 - offset.0) / span;
+            let y = (i / 4 / 69) as f64 - offset.1 - shear * x;
+            let x = x - 0.5;
+            if !(0.0..63.).contains(&x) || !(0.0..127.).contains(&y) {
+                assert_eq!(*actual, 0);
+                continue;
+            }
+            let at = (y as usize * 64 + x as usize) * 4 + i % 4;
+            let channel = |j: usize| u32::from(layer.data()[j]);
+            let lerp = |a: u32, b: u32, t: f64| {
+                let w = (t.fract() * 256.).round() as u32;
+                (a * (256 - w) + b * w + 128) / 256
+            };
+            let horizontal = |j| lerp(channel(j), channel(j + 4), x);
+            assert_eq!(
+                u32::from(*actual),
+                lerp(horizontal(at), horizontal(at + 256), y)
+            );
+        }
+    }
+}
+
+#[test]
 fn subpixel_motion_does_not_leave_a_dark_fringe_on_a_matching_background() {
     let mut layer = Pixmap::new(12, 12).unwrap();
     for (i, pixel) in layer
@@ -738,7 +878,7 @@ fn subpixel_motion_does_not_leave_a_dark_fringe_on_a_matching_background() {
         let mut screen = Pixmap::new(16, 16).unwrap();
         screen.data_mut().fill(255);
         for i in 0..16 {
-            model::stamp(
+            stamp::draw(
                 &mut screen,
                 &image,
                 (1. + i as f64 / 16., 1.21),
@@ -784,4 +924,110 @@ fn vehicle_shadows_finish_crossing_the_verge_before_culling() {
             );
         }
     }
+}
+#[test]
+fn recorded_band_render_matches_direct_canvas_bit_for_bit() {
+    let mut g = Game::new(7, Default::default());
+    g.started = true;
+    g.score = 15;
+    g.y = 15.;
+    g.x = 4.;
+    g.course.prepare(g.score);
+    let phase = g.course.lane(31).clock(0);
+    g.time = (PERIOD * 2 - phase) % PERIOD + 250;
+    let layout = Layout {
+        w: 360.,
+        h: 640.,
+        top: 24.,
+        bottom: 48.,
+    };
+    let mut r_rec = Renderer::default();
+    let mut r_dir = Renderer::default();
+    // Advance through a moving hop sequence so moving terrain, fox, signals,
+    // and straddling strokes/circles are all exercised across band edges.
+    for step in 0..55 {
+        if g.height() == 0. && g.squash() == 0. && g.mode == Mode::Play {
+            g.command(Direction::Up);
+        }
+        g.advance(16);
+        let rec = r_rec.render(&g, layout, 720, 1280);
+        let mut c = Canvas {
+            renderer: &mut r_dir,
+            surface: Pixmap::new(720, 1280).unwrap(),
+            record: None,
+            ratio: 2.,
+            scale: 360. / layout.w,
+            height: 640.,
+            camera: g.camera(),
+            time: g.time,
+        };
+        c.terrain(&g);
+        c.world(&g, layout);
+        c.hud(&g, layout);
+        let dir = c.surface.take();
+
+        assert!(rec == dir, "band seam at step {step}");
+    }
+
+    // Verify `frame` (reused internal framebuffer) matches `render`
+    // bit-for-bit across play, pause, confirm, and small single-threaded surfaces.
+    let mut r_reused = Renderer::default();
+    let mut r_owned = Renderer::default();
+    for mode in [Mode::Play, Mode::Pause, Mode::Confirm] {
+        g.mode = mode;
+        let a = r_reused.frame(&g, layout, 720, 1280);
+        let b = r_owned.render(&g, layout, 720, 1280);
+        assert!(a == b, "reused vs owned mismatch in {mode:?}");
+    }
+    let small_a = r_reused.frame(&g, layout, 180, 320);
+    let small_b = r_owned.render(&g, layout, 180, 320);
+    assert!(
+        small_a == small_b,
+        "small viewport reused vs owned mismatch"
+    );
+}
+
+#[test]
+fn reused_surface_clears_translucent_pixels_above_the_course() {
+    let layout = Layout {
+        w: 411.4,
+        h: 411.4 * 853. / 480.,
+        ..PHONE
+    };
+    let mut renderer = Renderer::default();
+    for n in 0..=1 {
+        let mut game = Game::new(5_393_124_892_808 + n * 35977, Default::default());
+        game.score = 5 * n as i32;
+        game.y = game.score as f64;
+        game.started = true;
+        game.course.prepare(game.score);
+        game.time = 20400 + n * 131;
+        if n == 1 {
+            game.command(Direction::Up);
+            game.advance(128);
+        }
+        let fresh = Renderer::default().render(&game, layout, 480, 853);
+        let reused = renderer.frame(&game, layout, 480, 853);
+        assert!(reused == fresh, "top edge retained the previous frame");
+    }
+}
+
+#[test]
+fn signal_edge_keeps_its_subpixel_coverage_at_full_resolution() {
+    // The edge passes through the centre of a sample. Dividing before
+    // multiplying the scanline distance changes which face wins the depth test.
+    let mut game = Game::new(1_797_870_711_069_136_844, Default::default());
+    game.score = 30;
+    game.y = 30.;
+    game.started = true;
+    game.course.prepare(30);
+    game.time = 21186;
+    let layout = Layout {
+        w: 411.4,
+        h: 411.4 * 2342. / 1080.,
+        ..PHONE
+    };
+    let image = Renderer::default().render(&game, layout, 1080, 2342);
+    let ix = (431 * 1080 + 1030) * 4;
+    assert_eq!(&image[ix..ix + 8], &[134, 110, 66, 255, 135, 115, 86, 255]);
 }

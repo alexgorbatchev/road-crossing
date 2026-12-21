@@ -5,7 +5,9 @@ mod fox;
 mod ground;
 mod hud;
 mod model;
+mod pool;
 mod river;
+mod stamp;
 mod typeface;
 mod vehicles;
 mod world;
@@ -14,7 +16,8 @@ use crate::{
     game::Game,
     input::{Layout, Rect},
 };
-use model::{Figure, Model, Pose};
+use model::{Model, Pose};
+use stamp::Figure;
 use std::collections::HashMap;
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, Pixmap, Transform};
 
@@ -54,22 +57,31 @@ enum Asset {
     },
 }
 
-/// Reuse rigid geometry and the ground under a stationary camera. Ripples,
-/// lights, moving objects and the rider use the exact simulation instant.
+/// Reuse rigid geometry, compressed ground, sparse HUD layers, and a bounded
+/// horizontal-band worker pool. Ripples, lights, moving objects and the rider
+/// use the exact simulation instant.
 #[derive(Default)]
 pub struct Renderer {
     width: u32,
     figures: HashMap<Asset, Figure>,
-    ground: Option<((u64, i32, u32, u32), Pixmap)>,
-    header: Option<(hud::Header, Pixmap)>,
+    ground: Option<pool::GroundCache>,
+    header: Option<(hud::Header, hud::SparseLayer)>,
+    frame: Option<Pixmap>,
+    header_pixels: Option<Pixmap>,
+    draw_list: pool::DrawList,
+    scratch: model::Scratch,
+    pool: Option<pool::BandPool>,
+    pool_initialized: bool,
 }
 struct Canvas<'a> {
     renderer: &'a mut Renderer,
     surface: Pixmap,
+    record: Option<pool::DrawList>,
     ratio: f64,
     scale: f64,
     height: f64,
     camera: f64,
+    time: u64,
 }
 fn shade(c: Color, f: f64) -> Color {
     let channel = |s: u32| ((((c >> s) & 255) as f64 * f).min(255.) as u32) << s;
@@ -78,6 +90,7 @@ fn shade(c: Color, f: f64) -> Color {
 
 // One 16-bit lane per channel leaves room for the 8-bit weight.
 const CHANNELS: u64 = 0x00ff00ff00ff00ff;
+#[inline(always)]
 fn wide(pixel: u32) -> u64 {
     let c = u64::from(pixel);
     (c | (c << 24)) & CHANNELS
@@ -85,6 +98,7 @@ fn wide(pixel: u32) -> u64 {
 
 // Match tiny-skia's source-over rounding. Its sampled images use full
 // precision (round to nearest /255), uniform fills use the 8-bit pipeline.
+#[inline(always)]
 fn over(dst: u32, src: u32, sampled: bool) -> u32 {
     let remaining = 255 - u64::from(src >> 24);
     let product = wide(dst) * remaining;
@@ -98,6 +112,7 @@ fn over(dst: u32, src: u32, sampled: bool) -> u32 {
     src + (color | (color >> 24)) as u32
 }
 
+#[cfg(test)]
 fn overlay(screen: &mut Pixmap, layer: &Pixmap) {
     debug_assert_eq!(screen.width(), layer.width());
     let screen: &mut [u32] = bytemuck::cast_slice_mut(screen.data_mut());
@@ -110,7 +125,40 @@ fn overlay(screen: &mut Pixmap, layer: &Pixmap) {
 }
 
 impl Renderer {
+    /// Render directly into a reused internal BGRA framebuffer and return a
+    /// borrowed slice, avoiding per-frame full-screen heap allocations.
+    pub fn frame(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> &[u8] {
+        let recycled = self
+            .frame
+            .take()
+            .filter(|f| f.width() == w && f.height() == h);
+        let target = self.render_into_pixmap(g, layout, w, h, recycled);
+        self.frame.insert(target).data()
+    }
+
+    /// Render directly into a fresh owned BGRA `Vec<u8>` with no extra copy.
     pub fn render(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> Vec<u8> {
+        self.render_into_pixmap(g, layout, w, h, None).take()
+    }
+
+    /// The platform retains the displayed image while gameplay is suspended.
+    pub fn release_frame(&mut self) {
+        self.frame = None;
+        self.ground = None;
+        self.header_pixels = None;
+    }
+
+    fn render_into_pixmap(
+        &mut self,
+        g: &Game,
+        layout: Layout,
+        w: u32,
+        h: u32,
+        recycled: Option<Pixmap>,
+    ) -> Pixmap {
+        let reused_surface = recycled.is_some();
+        let surface =
+            recycled.unwrap_or_else(|| Pixmap::new(w, h).expect("non-empty Android surface"));
         if self.width != w {
             self.figures.clear();
             self.header = None;
@@ -120,35 +168,127 @@ impl Renderer {
         let camera = g.camera();
         let still = camera == g.score as f64;
         let key = (g.seed, g.score, w, h);
-        let cached = self.ground.as_ref().filter(|(old, _)| still && *old == key);
-        let draw_ground = cached.is_none();
-        let surface = match cached {
-            Some((_, image)) => image.clone(),
-            None => Pixmap::new(w, h).expect("non-empty Android surface"),
-        };
+        let num_bands = pool::band_count(h);
+        let has_cached_ground = self
+            .ground
+            .as_ref()
+            .is_some_and(|cache| still && cache.key == key && cache.bands.len() == num_bands);
+
+        let mut list = std::mem::take(&mut self.draw_list);
+        list.reset(w, h, ratio);
+
+        let height_units = h as f64 / ratio;
+
         let mut c = Canvas {
             renderer: self,
             surface,
+            record: Some(list),
             ratio,
             scale: 360. / layout.w.max(1.),
-            height: h as f64 / ratio,
+            height: height_units,
             camera,
+            time: g.time,
         };
-        if draw_ground {
+
+        if !has_cached_ground {
             c.terrain(g);
-            c.renderer.ground = still.then(|| (key, c.surface.clone()));
+        }
+        if let Some(rec) = &mut c.record {
+            rec.terrain_end = rec.cmds.len();
         }
         c.world(g, layout);
         c.hud(g, layout);
-        // Cars and trees have a finite palette. Log lengths are continuous,
-        // so only keep the ones that are still on screen.
+
+        let mut list = c.record.take().unwrap();
+        let mut target = c.surface;
+        // Traffic can leave the screen for most of one loop. Keep a model
+        // warm for its next pass, then evict it when its lane has scrolled out.
+        // Log lengths are continuous, so keep only the currently visible logs.
+        let recent = g.time.saturating_sub(crate::course::PERIOD)..=g.time;
         c.renderer.figures.retain(|id, figure| {
-            !matches!(id, Asset::Log { .. }) || std::mem::take(&mut figure.visible)
+            if matches!(id, Asset::Log { .. }) {
+                figure.last_seen.take().is_some()
+            } else {
+                figure.last_seen.is_some_and(|t| recent.contains(&t))
+            }
         });
-        c.surface.take()
+        let renderer = c.renderer;
+
+        let ground_op = if has_cached_ground {
+            pool::GroundOp::RestoreCached
+        } else if still {
+            if renderer
+                .ground
+                .as_ref()
+                .is_none_or(|g| g.bands.len() != num_bands)
+            {
+                renderer.ground = Some(pool::GroundCache::new(key, num_bands));
+            } else if let Some(cache) = &mut renderer.ground {
+                cache.key = key;
+            }
+            pool::GroundOp::DrawAndCapture {
+                clear_first: reused_surface,
+            }
+        } else {
+            // Keep the storage for the next landing. A moving camera always
+            // repaints terrain and never samples the stationary view.
+            pool::GroundOp::DrawMoving {
+                clear_first: reused_surface,
+            }
+        };
+
+        let use_pool = w as usize * h as usize >= 256 * 256 && num_bands > 1;
+        if use_pool && !renderer.pool_initialized {
+            let count = std::thread::available_parallelism()
+                .map_or(1, |n| n.get().div_ceil(2))
+                .min(10);
+            if count > 1 {
+                renderer.pool = rayon_core::ThreadPoolBuilder::new()
+                    .num_threads(count - 1)
+                    .thread_name(|n| format!("paint-{n}"))
+                    .build()
+                    .ok();
+            }
+            renderer.pool_initialized = true;
+        }
+
+        let header_ref = renderer.header.as_ref().map(|(_, layer)| layer);
+        let ground_bands = renderer.ground.as_mut().map(|g| g.bands.as_mut_slice());
+        let active_pool = if use_pool {
+            renderer.pool.as_ref()
+        } else {
+            None
+        };
+
+        pool::Frame {
+            pool: active_pool,
+            target: &mut target,
+            list: &mut list,
+            figures: &renderer.figures,
+            header: header_ref,
+            ground_bands,
+            scratch: &mut renderer.scratch,
+        }
+        .draw(ground_op);
+
+        for fox in list.foxes.drain(..) {
+            fox.recycle_into(&mut renderer.scratch);
+        }
+        renderer.draw_list = list;
+        target
     }
 }
 impl Canvas<'_> {
+    fn target_width(&self) -> u32 {
+        self.record
+            .as_ref()
+            .map_or(self.surface.width(), |r| r.width)
+    }
+    fn target_height(&self) -> u32 {
+        self.record
+            .as_ref()
+            .map_or(self.surface.height(), |r| r.height)
+    }
     // GPUI uploads BGRA. Select that channel order at paint time to avoid
     // converting the entire screen on every frame.
     fn paint(color: Color, alpha: u8) -> Paint<'static> {
@@ -157,9 +297,27 @@ impl Canvas<'_> {
         paint
     }
     fn fill(&mut self, path: &Path, color: Color, alpha: u8) {
+        if let Some(list) = &mut self.record {
+            list.push_fill_path(path.clone(), color, alpha);
+            return;
+        }
         let s = self.ratio as f32;
         self.surface.fill_path(
             path,
+            &Self::paint(color, alpha),
+            FillRule::Winding,
+            Transform::from_scale(s, s),
+            None,
+        );
+    }
+    fn fill_owned(&mut self, path: Path, color: Color, alpha: u8) {
+        if let Some(list) = &mut self.record {
+            list.push_fill_path(path, color, alpha);
+            return;
+        }
+        let s = self.ratio as f32;
+        self.surface.fill_path(
+            &path,
             &Self::paint(color, alpha),
             FillRule::Winding,
             Transform::from_scale(s, s),
@@ -170,6 +328,10 @@ impl Canvas<'_> {
         if radius == 0. {
             let [x, y, w, h] = [x, y, w, h].map(|v| (v * self.ratio) as f32);
             if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+                if let Some(list) = &mut self.record {
+                    list.push_fill_rect(r, color, alpha);
+                    return;
+                }
                 self.surface
                     .fill_rect(r, &Self::paint(color, alpha), Transform::identity(), None);
             }
@@ -187,14 +349,14 @@ impl Canvas<'_> {
         path.quad_to(a, d, a, d - r);
         path.line_to(a, b + r);
         path.quad_to(a, b, a + r, b);
-        self.fill(&path.finish().unwrap(), color, alpha)
+        self.fill_owned(path.finish().unwrap(), color, alpha)
     }
     fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, color: Color) {
         self.rounded(Rect(x, y, w, h), 0., color, 255)
     }
     fn circle(&mut self, x: f64, y: f64, r: f64, color: Color, alpha: u8) {
         if let Some(path) = PathBuilder::from_circle(x as f32, y as f32, r as f32) {
-            self.fill(&path, color, alpha)
+            self.fill_owned(path, color, alpha)
         }
     }
     fn span(&self, row: f64) -> f64 {

@@ -1,11 +1,15 @@
 //! Small articulated solids. A local multisampled depth buffer keeps differently
 //! oriented parts intersecting correctly without a full-screen depth texture.
+mod shadow;
 use super::*;
 use euclid::default::Vector3D;
+use shadow::{ShadowJob, ShadowRaster};
 
 type V = Vector3D<f64>;
 const SUN: V = V::new(-0.52, -0.16, 1.);
 type Triple = (f64, f64, f64);
+
+const BAND_ROWS: usize = 16;
 
 #[derive(Clone, Copy)]
 pub(super) struct Pose {
@@ -59,20 +63,100 @@ impl Pose {
 }
 
 #[derive(Clone, Copy)]
-struct Sample {
-    depth: f32,
+struct FaceEdge {
+    y_min: f64,
+    y_max: f64,
+    last_x: f64,
+    last_y: f64,
+    du: f64,
+    dv: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Face {
+    y_start: usize,
+    y_end: usize,
+    edge_start: u32,
+    edge_end: u32,
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    step: f64,
+    dy: f64,
+    dz: f64,
     color: u32,
+}
+
+/// Reuse depth, color and shadow storage across model draws.
+#[derive(Default)]
+pub(super) struct Scratch {
+    faces: Vec<Face>,
+    edges: Vec<FaceEdge>,
+    depth: Vec<f32>,
+    colors: Vec<u32>,
+    mask: Option<tiny_skia::Mask>,
+    blur_rows: Vec<u16>,
+    col_sums: Vec<u32>,
+    fig_pixels: Vec<u32>,
+    shadow_alphas: Vec<u8>,
+}
+
+/// Recorded articulated courier (lazy shadow blur + projected faces) for
+/// band-parallel execution without blocking the main thread on shadow blur.
+pub(super) struct FoxSnapshot {
+    pub x_min: i32,
+    pub x_max: i32,
+    pub y_min: i32,
+    pub y_max: i32,
+    model: Model,
+    shadow_job: Option<ShadowJob>,
+    shadow: std::sync::OnceLock<Option<ShadowRaster>>,
+}
+
+impl FoxSnapshot {
+    fn shadow(&self, scratch: &mut Scratch) -> Option<&ShadowRaster> {
+        let job = self.shadow_job.as_ref()?;
+        self.shadow.get_or_init(|| job.rasterize(scratch)).as_ref()
+    }
+
+    pub fn ensure_shadow(&self, scratch: &mut Scratch) {
+        self.shadow(scratch);
+    }
+
+    pub fn recycle_into(self, scratch: &mut Scratch) {
+        if self.model.faces.capacity() > scratch.faces.capacity() {
+            scratch.faces = self.model.faces;
+        }
+        if self.model.edges.capacity() > scratch.edges.capacity() {
+            scratch.edges = self.model.edges;
+        }
+        if let Some(Some(shadow)) = self.shadow.into_inner() {
+            shadow.recycle(scratch);
+        }
+    }
+
+    pub fn draw_band(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        y_offset: usize,
+        scratch: &mut Scratch,
+    ) {
+        if let Some(shadow) = self.shadow(scratch) {
+            shadow.draw_band(pixels, width, y_offset);
+        }
+        self.model.resolve(pixels, width, y_offset, scratch);
+    }
 }
 
 pub(super) struct Model {
     offset: (i32, i32),
     origin: Point,
     stride: usize,
+    rows: usize,
     ss: usize,
-    surface: Vec<Sample>,
-    // Union of covered sample columns per output row, including subpixel
-    // edges. Empty space around a turning model needs no downsampling.
-    covered: Vec<std::ops::Range<usize>>,
+    faces: Vec<Face>,
+    edges: Vec<FaceEdge>,
     pixels: f64,
     span: f64,
     vertical: f64,
@@ -109,10 +193,49 @@ fn lit(c: Color, n: V) -> Color {
 }
 
 impl Model {
+    #[cfg(test)]
     pub fn new(c: &Canvas, point: Point, row: f64, bounds: Rect, ss: usize) -> Self {
-        Self::with_scale(point, c.span(row), bounds, ss, c.ratio)
+        Self::with_scale(
+            point,
+            c.span(row),
+            bounds,
+            ss,
+            c.ratio,
+            Vec::new(),
+            Vec::new(),
+        )
     }
-    fn with_scale(point: Point, span: f64, bounds: Rect, ss: usize, ratio: f64) -> Self {
+    #[cfg(test)]
+    pub(super) fn depth_storage(mut self) -> (usize, usize) {
+        let mut data = vec![0u32; (self.stride / self.ss) * (self.rows / self.ss)];
+        let mut scratch = Scratch::default();
+        self.offset = (0, 0);
+        self.resolve(&mut data, self.stride / self.ss, 0, &mut scratch);
+        (
+            (scratch.colors.capacity() + scratch.depth.capacity()) * 4
+                + self.faces.capacity() * size_of::<Face>()
+                + self.edges.capacity() * size_of::<FaceEdge>(),
+            self.stride * self.rows * 8,
+        )
+    }
+    pub fn for_canvas(c: &mut Canvas, point: Point, row: f64, bounds: Rect, ss: usize) -> Self {
+        let span = c.span(row);
+        let ratio = c.ratio;
+        let mut faces = std::mem::take(&mut c.renderer.scratch.faces);
+        let mut edges = std::mem::take(&mut c.renderer.scratch.edges);
+        faces.clear();
+        edges.clear();
+        Self::with_scale(point, span, bounds, ss, ratio, faces, edges)
+    }
+    fn with_scale(
+        point: Point,
+        span: f64,
+        bounds: Rect,
+        ss: usize,
+        ratio: f64,
+        faces: Vec<Face>,
+        edges: Vec<FaceEdge>,
+    ) -> Self {
         let Rect(x, y, w, h) = bounds;
         let left = ((point.0 + x) * ratio).floor();
         let top = ((point.1 + y) * ratio).floor();
@@ -125,15 +248,10 @@ impl Model {
                 (point.1 * ratio - top) * ss as f64,
             ),
             stride,
+            rows,
             ss,
-            covered: vec![stride..0; rows / ss],
-            surface: vec![
-                Sample {
-                    depth: f32::NEG_INFINITY,
-                    color: 0
-                };
-                stride * rows
-            ],
+            faces,
+            edges,
             pixels: ratio * ss as f64,
             span,
             vertical: 1.,
@@ -191,42 +309,46 @@ impl Model {
         let o = pts[0];
         let plane = (pts[1] - o).cross(pts[N - 1] - o);
         let step = -plane.x / plane.z;
+
         let (mut min, mut max) = (o.y, o.y);
         for p in pts {
             min = min.min(p.y);
             max = max.max(p.y);
         }
-        let rows = self.surface.len() / self.stride;
-        for y in (min.round() as usize)..(max.round() as usize).min(rows) {
-            let scan = y as f64 + 0.5;
-            let mut last = pts[N - 1];
-            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for p in pts {
-                if (last.y < scan) != (p.y < scan) {
-                    let x = last.x + (p.x - last.x) * (scan - last.y) / (p.y - last.y);
-                    lo = lo.min(x);
-                    hi = hi.max(x);
-                }
-                last = p
-            }
-            let start = lo.round() as usize;
-            let end = (hi.round() as usize).min(self.stride);
-            if start >= end {
-                continue;
-            }
-            let span = &mut self.covered[y / self.ss];
-            span.start = span.start.min(start);
-            span.end = span.end.max(end);
-            let mut z =
-                (o.z + step * (start as f64 + 0.5 - o.x) - (scan - o.y) * plane.y / plane.z) as f32;
-            let row = y * self.stride;
-            for sample in &mut self.surface[row + start..row + end] {
-                if z >= sample.depth {
-                    *sample = Sample { depth: z, color };
-                }
-                z += step as f32;
-            }
+        let y_start = min.round() as usize;
+        let y_end = (max.round() as usize).min(self.rows);
+        if y_start >= y_end {
+            return;
         }
+        let edge_start = self.edges.len() as u32;
+        let mut last = pts[N - 1];
+        for p in pts {
+            if last.y != p.y {
+                self.edges.push(FaceEdge {
+                    y_min: last.y.min(p.y),
+                    y_max: last.y.max(p.y),
+                    last_x: last.x,
+                    last_y: last.y,
+                    du: p.x - last.x,
+                    dv: p.y - last.y,
+                });
+            }
+            last = p;
+        }
+        let edge_end = self.edges.len() as u32;
+        self.faces.push(Face {
+            y_start,
+            y_end,
+            edge_start,
+            edge_end,
+            ox: o.x,
+            oy: o.y,
+            oz: o.z,
+            step,
+            dy: plane.y,
+            dz: plane.z,
+            color,
+        });
     }
     fn join<const N: usize>(&mut self, a: [V; N], b: [V; N], color: Color) {
         for i in 0..N {
@@ -284,109 +406,220 @@ impl Model {
         self.shadow = Some(Shadow::new(lift))
     }
     pub fn draw(mut self, c: &mut Canvas) {
-        if let Some(shadow) = self.shadow.take() {
-            // Only the courier articulates each frame. Limit the temporary
-            // layer to the projected silhouette, even at high screen density.
-            let margin = 2. + c.ratio * 3.;
-            let body = shadow.cast.finish().unwrap();
-            let bounds = body.bounds();
-            let left = (bounds.left() as f64 - margin).floor();
-            let top = (bounds.top() as f64 - margin).floor();
-            let width = (bounds.width() as f64 + 2. * margin + 1.).ceil() as u32;
-            let height = (bounds.height() as f64 + 2. * margin + 1.).ceil() as u32;
-            let mut layer = Pixmap::new(width, height).unwrap();
-            let shift = Transform::from_translate(-left as f32, -top as f32);
-            let blur = (c.ratio * (0.95 + 1.6 * shadow.lift)).round().max(1.) as usize;
-            cast_shadow(&mut layer, &body, shift, blur, 84);
-            c.surface.draw_pixmap(
-                self.offset.0 + left as i32,
-                self.offset.1 + top as i32,
-                layer.as_ref(),
-                &Default::default(),
-                Transform::identity(),
-                None,
-            );
-        }
-        self.resolve(&mut c.surface)
-    }
-    fn resolve(&self, target: &mut Pixmap) {
-        let s = self.ss;
-        let width = target.width() as usize;
-        let height = target.height() as usize;
-        let pixels = target.data_mut();
-        for (j, rows) in self.surface.chunks_exact(self.stride * s).enumerate() {
-            let y = (self.offset.1 + j as i32) as usize;
-            if y >= height {
-                continue;
+        let shadow_job = self
+            .shadow
+            .take()
+            .and_then(|s| ShadowJob::courier(s, self.offset, c.ratio));
+        if let Some(list) = &mut c.record {
+            let (mut x_min, mut x_max, mut y_min, mut y_max) = shadow_job
+                .as_ref()
+                .map_or((i32::MAX, i32::MIN, i32::MAX, i32::MIN), ShadowJob::bounds);
+            if !self.faces.is_empty() {
+                x_min = x_min.min(self.offset.0);
+                x_max = x_max.max(self.offset.0 + self.stride.div_ceil(self.ss) as i32);
             }
-            let span = &self.covered[j];
-            for i in span.start / s..span.end.div_ceil(s) {
-                let x = (self.offset.0 + i as i32) as usize;
-                if x >= width {
+            for f in &self.faces {
+                y_min = y_min.min(self.offset.1 + (f.y_start / self.ss) as i32);
+                y_max = y_max.max(self.offset.1 + f.y_end.div_ceil(self.ss) as i32);
+            }
+            if x_min < x_max && y_min < y_max {
+                list.push_fox(FoxSnapshot {
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    model: self,
+                    shadow_job,
+                    shadow: std::sync::OnceLock::new(),
+                });
+            } else {
+                c.renderer.scratch.faces = self.faces;
+                c.renderer.scratch.edges = self.edges;
+            }
+            return;
+        }
+        let width = c.surface.width() as usize;
+        let pixels: &mut [u32] = bytemuck::cast_slice_mut(c.surface.data_mut());
+        if let Some(job) = shadow_job {
+            job.draw(pixels, width, &mut c.renderer.scratch);
+        }
+        self.resolve(pixels, width, 0, &mut c.renderer.scratch);
+        c.renderer.scratch.faces = self.faces;
+        c.renderer.scratch.edges = self.edges;
+    }
+}
+
+impl Model {
+    fn resolve(&self, pixels: &mut [u32], width: usize, y_offset: usize, scratch: &mut Scratch) {
+        match self.ss {
+            3 => self.resolve_samples::<3>(pixels, width, y_offset, scratch),
+            4 => self.resolve_samples::<4>(pixels, width, y_offset, scratch),
+            1 => self.resolve_samples::<1>(pixels, width, y_offset, scratch),
+            _ => unreachable!("unsupported supersampling grid"),
+        }
+    }
+
+    fn resolve_samples<const S: usize>(
+        &self,
+        band_pixels: &mut [u32],
+        width: usize,
+        y_offset: usize,
+        scratch: &mut Scratch,
+    ) {
+        let &Self {
+            offset,
+            stride,
+            rows,
+            ref faces,
+            ref edges,
+            ..
+        } = self;
+        let band_height = band_pixels.len() / width;
+        if faces.is_empty() || band_height == 0 {
+            return;
+        }
+        let s = S;
+        let pixels: &mut [u8] = bytemuck::cast_slice_mut(band_pixels);
+
+        let mut min_sy = rows;
+        let mut max_sy = 0usize;
+        for f in faces {
+            min_sy = min_sy.min(f.y_start);
+            max_sy = max_sy.max(f.y_end);
+        }
+        let clip_j0 = (y_offset as i32 - offset.1).max(0) as usize;
+        let clip_j1 = ((y_offset + band_height) as i32 - offset.1).max(0) as usize;
+        let j_min = (min_sy / s).max(clip_j0);
+        let j_max = max_sy.div_ceil(s).min(rows / s).min(clip_j1);
+        if j_min >= j_max {
+            return;
+        }
+
+        let band_samples = stride * BAND_ROWS * s;
+        if scratch.depth.len() < band_samples {
+            scratch.depth.resize(band_samples, f32::NEG_INFINITY);
+            scratch.colors.resize(band_samples, 0);
+        }
+        let depth = &mut scratch.depth[..band_samples];
+        let colors = &mut scratch.colors[..band_samples];
+        let count = (S * S) as u32;
+        let half_count = count / 2;
+
+        let mut j0 = j_min;
+        while j0 < j_max {
+            let band_j = (j_max - j0).min(BAND_ROWS);
+            let sy0 = j0 * s;
+            let sy1 = (j0 + band_j) * s;
+            let mut covered = [(stride, 0usize); BAND_ROWS];
+
+            for f in faces {
+                if f.y_end <= sy0 || f.y_start >= sy1 {
                     continue;
                 }
-                let index = (y * width + x) * 4;
-                let mut rgb = [0u32; 3];
-                let mut missing = 0;
-                for row in rows.chunks_exact(self.stride) {
-                    for sample in &row[i * s..i * s + s] {
-                        missing += (sample.depth == f32::NEG_INFINITY) as u32;
-                        rgb[0] += sample.color & 255;
-                        rgb[1] += (sample.color >> 8) & 255;
-                        rgb[2] += (sample.color >> 16) & 255;
+                let y_lo = f.y_start.max(sy0);
+                let y_hi = f.y_end.min(sy1);
+                let face_edges = &edges[f.edge_start as usize..f.edge_end as usize];
+                let step_f32 = f.step as f32;
+                for y in y_lo..y_hi {
+                    let scan = y as f64 + 0.5;
+                    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for e in face_edges {
+                        if scan > e.y_min && scan <= e.y_max {
+                            let x = e.last_x + e.du * (scan - e.last_y) / e.dv;
+                            lo = lo.min(x);
+                            hi = hi.max(x);
+                        }
+                    }
+                    let start = lo.round() as usize;
+                    let end = (hi.round() as usize).min(stride);
+                    if start >= end {
+                        continue;
+                    }
+                    let local_y = y - sy0;
+                    let span = &mut covered[local_y / s];
+                    span.0 = span.0.min(start);
+                    span.1 = span.1.max(end);
+                    let mut z = (f.oz + f.step * (start as f64 + 0.5 - f.ox)
+                        - (scan - f.oy) * f.dy / f.dz) as f32;
+                    let row = local_y * stride;
+                    let d_slice = &mut depth[row + start..row + end];
+                    let c_slice = &mut colors[row + start..row + end];
+                    for (d, c) in d_slice.iter_mut().zip(c_slice.iter_mut()) {
+                        if z >= *d {
+                            *d = z;
+                            *c = f.color;
+                        }
+                        z += step_f32;
                     }
                 }
-                let count = (s * s) as u32;
-                if missing == count {
+            }
+
+            for (dj, &(span_start, span_end)) in covered.iter().take(band_j).enumerate() {
+                if span_start >= span_end {
                     continue;
                 }
-                for k in 0..3 {
-                    let bg = pixels[index + k] as u32;
-                    pixels[index + k] = ((rgb[k] + missing * bg + count / 2) / count) as u8;
+                let j = j0 + dj;
+                let y = (offset.1 + j as i32) as usize;
+                let i_start = span_start / s;
+                let i_end = span_end.div_ceil(s);
+                let band_row_base = dj * s * stride;
+                if y >= y_offset && y < y_offset + band_height {
+                    let row_offset = (y - y_offset) * width;
+                    for i in i_start..i_end {
+                        let x = (offset.0 + i as i32) as usize;
+                        if x >= width {
+                            continue;
+                        }
+                        let mut r0 = 0u32;
+                        let mut r1 = 0u32;
+                        let mut r2 = 0u32;
+                        let mut missing = 0u32;
+                        let col_base = i * s;
+                        for sub in 0..S {
+                            let base = band_row_base + sub * stride + col_base;
+                            let d_sub = &depth[base..base + S];
+                            let c_sub = &colors[base..base + S];
+                            for k in 0..S {
+                                missing += (d_sub[k] == f32::NEG_INFINITY) as u32;
+                                let col = c_sub[k];
+                                r0 += col & 255;
+                                r1 += (col >> 8) & 255;
+                                r2 += (col >> 16) & 255;
+                            }
+                        }
+                        if missing == count {
+                            continue;
+                        }
+                        let index = (row_offset + x) * 4;
+                        if missing == 0 {
+                            pixels[index] = ((r0 + half_count) / count) as u8;
+                            pixels[index + 1] = ((r1 + half_count) / count) as u8;
+                            pixels[index + 2] = ((r2 + half_count) / count) as u8;
+                            pixels[index + 3] = 255;
+                        } else {
+                            let bg0 = pixels[index] as u32;
+                            let bg1 = pixels[index + 1] as u32;
+                            let bg2 = pixels[index + 2] as u32;
+                            let bg3 = pixels[index + 3] as u32;
+                            pixels[index] = ((r0 + missing * bg0 + half_count) / count) as u8;
+                            pixels[index + 1] = ((r1 + missing * bg1 + half_count) / count) as u8;
+                            pixels[index + 2] = ((r2 + missing * bg2 + half_count) / count) as u8;
+                            pixels[index + 3] = (255 - missing * (255 - bg3) / count) as u8;
+                        }
+                    }
                 }
-                pixels[index + 3] = (255 - missing * (255 - pixels[index + 3] as u32) / count) as u8
+                let clear_start = i_start * s;
+                let clear_end = (i_end * s).min(stride);
+                for sub in 0..S {
+                    let base = band_row_base + sub * stride;
+                    depth[base + clear_start..base + clear_end].fill(f32::NEG_INFINITY);
+                    colors[base + clear_start..base + clear_end].fill(0);
+                }
             }
+            j0 += band_j;
         }
     }
 }
-
-pub(super) struct Figure {
-    pixels: Vec<u32>,
-    height: usize,
-    spans: Vec<std::ops::Range<usize>>,
-    pub visible: bool,
-}
-
-impl Figure {
-    // Store columns contiguously, in the same order the shear visits them.
-    // Each sample mixes four neighbours. Bound their union once here so we
-    // don't walk transparent margins for every tree and car in every frame.
-    pub(super) fn new(image: Pixmap) -> Self {
-        let w = image.width() as usize;
-        let height = image.height() as usize;
-        let src: &[u32] = bytemuck::cast_slice(image.data());
-        let pixels: Vec<_> = (0..w)
-            .flat_map(|x| src[x..].iter().step_by(w).copied())
-            .collect();
-        let spans = (1..w)
-            .map(|x| {
-                let i = (x - 1) * height;
-                let occupied = |y: &usize| pixels[i + y] | pixels[i + height + y] != 0;
-                let mut rows = (0..height).filter(occupied);
-                let start = rows.next().unwrap_or(height);
-                let end = rows.next_back().unwrap_or(start);
-                start.saturating_sub(1)..(end + 1).min(height - 1)
-            })
-            .collect();
-        Self {
-            pixels,
-            height,
-            spans,
-            visible: false,
-        }
-    }
-}
-
 impl Canvas<'_> {
     pub(super) fn figure(
         &mut self,
@@ -399,8 +632,12 @@ impl Canvas<'_> {
         let Rect(x, y, w, h) = bounds;
         let ratio = self.ratio;
         let span = self.span(row) / 33.5;
-        let picture = self.renderer.figures.entry(id).or_insert_with(|| {
-            let mut model = Model::with_scale((-x, -y), 33.5, bounds, 3, ratio);
+        if !self.renderer.figures.contains_key(&id) {
+            let mut faces = std::mem::take(&mut self.renderer.scratch.faces);
+            let mut edges = std::mem::take(&mut self.renderer.scratch.edges);
+            faces.clear();
+            edges.clear();
+            let mut model = Model::with_scale((-x, -y), 33.5, bounds, 3, ratio, faces, edges);
             if !matches!(id, Asset::Signal | Asset::Post { .. }) {
                 model.cast(0.);
             }
@@ -417,107 +654,47 @@ impl Canvas<'_> {
                 width = width.max(extent.right().ceil() as u32 + blur + 2);
                 height = height.max(extent.bottom().ceil() as u32 + blur + 2);
             }
-            let mut image = Pixmap::new(width, height).unwrap();
-            if let Some(shadow) = shadow {
-                cast_shadow(
-                    &mut image,
-                    &shadow,
-                    Transform::identity(),
-                    blur as usize,
-                    85,
-                );
+            let iw = width as usize;
+            let ih = height as usize;
+            let pixel_len = iw * ih;
+            let mut fig_pixels = std::mem::take(&mut self.renderer.scratch.fig_pixels);
+            fig_pixels.clear();
+            fig_pixels.resize(pixel_len, 0);
+            for (path, alpha) in [(shadow, 85), (contact, 92)] {
+                if let Some(path) = path {
+                    ShadowJob::fixed(path, width, height, blur as usize, alpha).draw(
+                        &mut fig_pixels,
+                        iw,
+                        &mut self.renderer.scratch,
+                    );
+                }
             }
-            if let Some(foot) = contact {
-                cast_shadow(&mut image, &foot, Transform::identity(), blur as usize, 92);
-            }
-            model.resolve(&mut image);
-            Figure::new(image)
-        });
-        picture.visible = true;
+            model.resolve(&mut fig_pixels, iw, 0, &mut self.renderer.scratch);
+            let fig = Figure::from_pixels(&fig_pixels, iw, ih);
+            self.renderer.scratch.fig_pixels = fig_pixels;
+            self.renderer.scratch.faces = model.faces;
+            self.renderer.scratch.edges = model.edges;
+            self.renderer.figures.insert(id, fig);
+        }
+        let picture = self.renderer.figures.get_mut(&id).unwrap();
+        picture.last_seen = Some(self.time);
         // Compress only the along-lane axis. Preserve the road incline and
         // full object height all the way to the top of the view.
         let shear = SLOPE * (span - 1.);
         let offset = ((at.0 + x * span) * ratio, (at.1 + y + x * shear) * ratio);
-        stamp(&mut self.surface, picture, offset, span, shear);
-    }
-}
-
-// Soften the shadow on the cached layer, before resolving the solid
-// above it. The subpixel transform then moves the two as one.
-fn cast_shadow(image: &mut Pixmap, path: &Path, transform: Transform, radius: usize, alpha: u32) {
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let mut mask = tiny_skia::Mask::new(image.width(), image.height()).unwrap();
-    mask.fill_path(path, FillRule::Winding, true, transform);
-    let mask = mask.data();
-    let mut rows = vec![0u16; w * h];
-    for y in 0..h {
-        for x in radius..w - radius {
-            let i = y * w + x;
-            rows[i] = mask[i - radius..=i + radius]
-                .iter()
-                .map(|a| *a as u16)
-                .sum();
-        }
-    }
-    let samples = (2 * radius + 1).pow(2) as u32;
-    let pixels: &mut [u32] = bytemuck::cast_slice_mut(image.data_mut());
-    for y in radius..h - radius {
-        for x in 0..w {
-            let sum: u32 = (y - radius..=y + radius)
-                .map(|row| rows[row * w + x] as u32)
-                .sum();
-            let a = (sum * alpha + samples * 127) / (samples * 255);
-            if a == 0 {
-                continue;
+        if let Some(list) = &mut self.record {
+            if let Some(prep) = stamp::prepare(
+                picture,
+                offset,
+                span,
+                shear,
+                list.width as usize,
+                &mut list.stamps,
+            ) {
+                list.push_stamp(id, prep);
             }
-            let color = ((wide(0x112449) * u64::from(a)) >> 8) & CHANNELS;
-            let src = (a << 24) | (color | (color >> 24)) as u32;
-            pixels[y * w + x] = over(pixels[y * w + x], src, true);
+            return;
         }
-    }
-}
-
-// A projected model only shears along the lane. The source column and both
-// bilinear weights stay constant down an entire output column. Skip empty
-// samples before blending premultiplied colour with the opaque terrain.
-pub(super) fn stamp(screen: &mut Pixmap, image: &Figure, offset: Point, span: f64, shear: f64) {
-    let (width, height) = (screen.width() as usize, screen.height() as usize);
-    let (w, h) = (image.spans.len() + 1, image.height);
-    let dst: &mut [u32] = bytemuck::cast_slice_mut(screen.data_mut());
-    let source = &image.pixels;
-    let left = (offset.0 + 0.5 * span - 0.5).ceil() as usize;
-    let right = ((offset.0 + (w as f64 - 0.5) * span - 0.5).ceil() as usize).min(width);
-    for x in left..right {
-        let sx = (x as f64 + 0.5 - offset.0) / span;
-        let sy = -offset.1 - shear * sx;
-        let u = (sx - 0.5) as usize;
-        if u + 1 >= w {
-            continue;
-        }
-        let fx = ((sx - 0.5 - u as f64) * 256.).round() as u64;
-        let fy = ((sy - sy.floor()) * 256.).round() as u64;
-        let top = -sy.floor() as isize;
-        let rows = &image.spans[u];
-        let first = (top + rows.start as isize).max(0) as usize;
-        let last = (top + rows.end as isize).clamp(0, height as isize) as usize;
-        for y in first..last {
-            let i = u * h + (y as isize - top) as usize;
-            let [a, b] = [source[i], source[i + h]];
-            let [c, d] = [source[i + 1], source[i + h + 1]];
-            if a | b | c | d == 0 {
-                continue;
-            }
-            let pixel = &mut dst[y * width + x];
-            if a == b && b == c && c == d && (a >> 24) == 255 {
-                *pixel = a;
-                continue;
-            }
-            let ab = wide(a) * (256 - fx) + wide(b) * fx;
-            let cd = wide(c) * (256 - fx) + wide(d) * fx;
-            let round = |v| ((v + 0x0080008000800080u64) >> 8) & CHANNELS;
-            let color = round(round(ab) * (256 - fy) + round(cd) * fy);
-            let src = (color | (color >> 24)) as u32;
-            *pixel = over(*pixel, src, true);
-        }
+        stamp::draw(&mut self.surface, picture, offset, span, shear);
     }
 }

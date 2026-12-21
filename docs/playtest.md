@@ -2,7 +2,7 @@
 
 ## Build on Linux
 
-Use stable Rust with rustup, Clippy and rustfmt, Bash, just, jq, zip and a JDK. Install Android SDK Platform 34 or newer, Build Tools 35 or newer, Platform Tools and NDK 28. Set `ANDROID_HOME` if the SDK is outside `~/Android/Sdk`. Set `ANDROID_NDK_HOME` to select a specific NDK. The tested build used JDK 21, Platform 36, Build Tools 36.0.0 and NDK 28.2.13676358.
+Use stable Rust with rustup, Clippy and rustfmt, Bash, just, jq, zip and a JDK. The performance checks also use awk, uv and Python 3.9 or newer. Install Android SDK Platform 34 or newer, Build Tools 35 or newer, Platform Tools and NDK 28. Set `ANDROID_HOME` if the SDK is outside `~/Android/Sdk`. Set `ANDROID_NDK_HOME` to select a specific NDK. The tested build used JDK 21, Platform 36, Build Tools 36.0.0 and NDK 28.2.13676358.
 
 ```sh
 just setup
@@ -33,6 +33,32 @@ The launch log gives the course seed and start time in Unix milliseconds. When r
 
 `just test` runs the host suite. Use `just test-affected <base-commit>` for local changes. For coverage, install cargo-llvm-cov and the llvm-tools-preview rustup component, then run `just coverage`. This checks the host library against 90% line and function thresholds. Android input delivery, lifecycle, GPUI presentation, file persistence and AAudio output need the device checks below.
 
+## Check frame rate and memory
+
+`just check` includes `just perf`. It runs the following checks without connecting to a device.
+
+| Command | Measurement | Limits |
+| --- | --- | --- |
+| `just perf-frames` | Release simulation and software rendering at 720 × 1280 | At least 60 fps, 95th percentile ≤ 16.67 ms, mean allocations ≤ 1,280 KiB/frame |
+| `just perf-frames` | Same run at 1080 × 2342 | At least 30 fps, 95th percentile ≤ 33.33 ms, mean allocations ≤ 3,072 KiB/frame |
+| `just perf-memory` | Peak sampled resident memory of the 1080 × 2342 replay process | At most 48 MiB |
+| `just perf` | Both checks and Android timestamp parser tests | Reject stale, incomplete, unordered and over-budget samples |
+
+Each replay draws 272 frames over 34 seconds of game time. Inputs run at their exact simulation times between draws. The player crosses roads and rivers, reaches row 30, then steps into a train. A different outcome fails the run. The fixed 125 ms sampling step selects scenes independently of wall time. Host throughput excludes GPUI upload, Android presentation and audio. The memory check samples the looping executable every 50 ms for five seconds after a 200 ms warmup. It excludes the compiler and sampler.
+
+Use `just perf-frames 3` to print three runs in order and the minimum, median and maximum at each resolution. Every run must meet the limits. The benchmark counts bytes requested from the Rust allocator, including the full requested size of each reallocation. It includes the first frame and divides the total by the number of draws. Only the benchmark installs this counter. Use `just perf-memory` for memory resident in the process.
+
+To include the installed Android build, keep the game visible and animated on the selected device. The untouched starting scene works for a hands-off check. Run either command below.
+
+```sh
+just perf-android "$SERIAL"
+PERF_SERIAL="$SERIAL" just check
+```
+
+The device check reads SurfaceFlinger presentation timestamps every 375 ms for eight samples. It counts each new presentation once, skips pending buffers and reports intervals above 1.5 refresh periods as late. It requires at least 30 displayed fps and at most 160 MiB of app proportional set size (PSS). This includes Android, the rendering backend and the app's share of shared pages. A paused game, a hidden window, a gap in presentation history or missing latency data makes the sample invalid. The command leaves the installed package, game state and device settings alone.
+
+Compare changes on the same machine, device, resolution and graphics backend. Alternate the two builds and compare repeated runs. For motion, start the device check just before crossing a busy stretch and keep moving throughout the sample. Leave other builds and screen recording stopped while measuring.
+
 ## What to measure
 
 The [recording measurements](measurements.md) calibrate the camera and cadence. The [gameplay rules](../gameplay.md) define world distances, timings and the full playtest checklist.
@@ -50,6 +76,8 @@ The [recording measurements](measurements.md) calibrate the camera and cadence. 
 | Signals | The first bell leads entry by 1.5 s. The second follows 500 ms later. The rails lose their glow 250 ms before entry. The light and direction stay on until the tail clears 1.75 s after entry. Warnings sound from two rows behind the highest safe landing through seven ahead. For a distant mast hidden by the score or screen edge, a light and arrow follow the slope of that track. Check that the arrow stays clear of adjacent tracks. |
 
 ## Inspect the Android build
+
+On a phone with a camera cutout, compare a cold launch with a launch after changing display size. Scenery should reach the top edge in both views. Check that the score and pause button clear the cutout and system bars. Compare frame rate at the same size. A black strip above the game can indicate a smaller surface that requires extra composition.
 
 1. Capture the launch, first hop, a road, a log ride, a train warning and the next level. Check all corners, the score, a stationary hold, extra fingers, cancellation and a swipe across pause. Try the 150 ms and 180 ms follow-up taps in the gameplay checklist.
 2. At native size check beveled edges and the contact points of paws, tires, tree trunks and stones. The darker verges mark the limits of play. Watch for shadows crossing a foreground roof, filling open water around a stone or separating from their objects during camera motion. Repeat at short and tall portrait aspect ratios.

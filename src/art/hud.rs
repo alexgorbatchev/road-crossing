@@ -14,6 +14,136 @@ pub(super) struct Header {
     playing: bool,
 }
 
+#[derive(Clone, Copy)]
+struct LayerRun {
+    /// High bit 1 = solid opaque fill (color in payload); 0 = blended slice (offset in payload).
+    x0_solid: u16,
+    x1: u16,
+    payload: u32,
+}
+
+const LAYER_SOLID_BIT: u16 = 1 << 15;
+const LAYER_X_MASK: u16 = !LAYER_SOLID_BIT;
+
+/// Compact row-sparse encoding of the static HUD header layer.
+/// Skips transparent background pixels and fills solid panel interiors directly.
+#[derive(Default)]
+pub(super) struct SparseLayer {
+    pub height: u32,
+    runs: Vec<LayerRun>,
+    row_offsets: Vec<u32>,
+    pixels: Vec<u32>,
+}
+
+impl SparseLayer {
+    fn encode(&mut self, layer: &Pixmap) {
+        let w = layer.width() as usize;
+        let h = layer.height() as usize;
+        let src: &[u32] = bytemuck::cast_slice(layer.data());
+        self.height = layer.height();
+        let Self {
+            runs,
+            row_offsets,
+            pixels,
+            ..
+        } = self;
+        runs.clear();
+        row_offsets.clear();
+        pixels.clear();
+        row_offsets.push(0);
+        for y in 0..h {
+            let row = &src[y * w..(y + 1) * w];
+            let mut x = 0;
+            while x < w {
+                let c = row[x];
+                if c == 0 {
+                    x += 1;
+                    continue;
+                }
+                if (c >> 24) == 255 {
+                    let start = x;
+                    x += 1;
+                    while x < w && row[x] == c {
+                        x += 1;
+                    }
+                    if x - start >= 4 {
+                        runs.push(LayerRun {
+                            x0_solid: LAYER_SOLID_BIT | (start as u16),
+                            x1: x as u16,
+                            payload: c,
+                        });
+                        continue;
+                    }
+                    // Short opaque run: emit as blended slice.
+                    let off = pixels.len() as u32;
+                    pixels.extend_from_slice(&row[start..x]);
+                    runs.push(LayerRun {
+                        x0_solid: start as u16,
+                        x1: x as u16,
+                        payload: off,
+                    });
+                } else {
+                    let start = x;
+                    x += 1;
+                    while x < w && row[x] != 0 {
+                        if (row[x] >> 24) == 255
+                            && x + 3 < w
+                            && row[x + 1] == row[x]
+                            && row[x + 2] == row[x]
+                            && row[x + 3] == row[x]
+                        {
+                            break;
+                        }
+                        x += 1;
+                    }
+                    let off = pixels.len() as u32;
+                    pixels.extend_from_slice(&row[start..x]);
+                    runs.push(LayerRun {
+                        x0_solid: start as u16,
+                        x1: x as u16,
+                        payload: off,
+                    });
+                }
+            }
+            row_offsets.push(runs.len() as u32);
+        }
+    }
+
+    pub fn blit_band(
+        &self,
+        band_pixels: &mut [u32],
+        width: usize,
+        y_offset: usize,
+        band_height: usize,
+    ) {
+        let y_end = (y_offset + band_height).min(self.height as usize);
+        if y_offset >= y_end {
+            return;
+        }
+        for y in y_offset..y_end {
+            let r0 = self.row_offsets[y] as usize;
+            let r1 = self.row_offsets[y + 1] as usize;
+            if r0 == r1 {
+                continue;
+            }
+            let dst_row = &mut band_pixels[(y - y_offset) * width..(y - y_offset + 1) * width];
+            for run in &self.runs[r0..r1] {
+                let x0 = (run.x0_solid & LAYER_X_MASK) as usize;
+                let x1 = run.x1 as usize;
+                if (run.x0_solid & LAYER_SOLID_BIT) != 0 {
+                    dst_row[x0..x1].fill(run.payload);
+                } else {
+                    let off = run.payload as usize;
+                    let src = &self.pixels[off..off + (x1 - x0)];
+                    for (dst, &color) in dst_row[x0..x1].iter_mut().zip(src) {
+                        *dst = over(*dst, color, true);
+                    }
+                }
+            }
+        }
+    }
+}
+
 enum Symbol {
     Play,
     Back,
@@ -39,6 +169,11 @@ impl Canvas<'_> {
         for &(x, y) in &points[1..] {
             p.line_to(x as f32, y as f32)
         }
+        let path = p.finish().unwrap();
+        if let Some(list) = &mut self.record {
+            list.push_stroke_line(path, width as f32, color);
+            return;
+        }
         let s = self.ratio as f32;
         let stroke = Stroke {
             width: width as f32,
@@ -47,7 +182,7 @@ impl Canvas<'_> {
             ..Stroke::default()
         };
         self.surface.stroke_path(
-            &p.finish().unwrap(),
+            &path,
             &Self::paint(color, 255),
             &stroke,
             Transform::from_scale(s, s),
@@ -143,26 +278,54 @@ impl Canvas<'_> {
         {
             let bottom = pause.1 + pause.3.max(41.) + 6.;
             let height = (bottom * self.ratio).ceil().max(1.) as u32;
-            let mut overlay = Pixmap::new(self.surface.width(), height).unwrap();
-            std::mem::swap(&mut overlay, &mut self.surface);
+            let width = self.target_width();
+            let mut layer_pixmap = self
+                .renderer
+                .header_pixels
+                .take()
+                .filter(|p| p.width() == width && p.height() == height)
+                .map(|mut p| {
+                    p.data_mut().fill(0);
+                    p
+                })
+                .unwrap_or_else(|| Pixmap::new(width, height).unwrap());
+            let saved_record = self.record.take();
+            std::mem::swap(&mut layer_pixmap, &mut self.surface);
             self.numbers(g, pause.1);
             if key.playing {
                 self.pause_button(pause);
             }
-            std::mem::swap(&mut overlay, &mut self.surface);
-            self.renderer.header = Some((key, overlay));
+            std::mem::swap(&mut layer_pixmap, &mut self.surface);
+            self.record = saved_record;
+            let mut layer = self
+                .renderer
+                .header
+                .take()
+                .map(|(_, layer)| layer)
+                .unwrap_or_default();
+            layer.encode(&layer_pixmap);
+            self.renderer.header_pixels = Some(layer_pixmap);
+            self.renderer.header = Some((key, layer));
         }
         let (_, layer) = self.renderer.header.as_ref().unwrap();
-        overlay(&mut self.surface, layer);
+        if let Some(list) = &mut self.record {
+            list.push_header(layer.height);
+        } else {
+            let w = self.surface.width() as usize;
+            let h = self.surface.height() as usize;
+            let pixels: &mut [u32] = bytemuck::cast_slice_mut(self.surface.data_mut());
+            layer.blit_band(pixels, w, 0, h);
+        }
     }
     // Android reports integer insets. Snap back to the corresponding
     // physical row after converting through dp.
     pub(super) fn dim(&mut self, top: f64, bottom: f64, alpha: u8) {
-        let row = |y: f64| {
-            ((y * self.ratio).round() as u32).min(self.surface.height()) as usize
-                * self.surface.width() as usize
-        };
-        let range = row(top)..row(bottom);
+        let row = |y: f64| ((y * self.ratio).round() as u32).min(self.target_height()) as usize;
+        let r0 = row(top);
+        let r1 = row(bottom);
+        if r0 >= r1 {
+            return;
+        }
         let color = tiny_skia::ColorU8::from_rgba(
             SHADOW as u8,
             (SHADOW >> 8) as u8,
@@ -171,8 +334,13 @@ impl Canvas<'_> {
         )
         .premultiply();
         let src = u32::from_le_bytes([color.red(), color.green(), color.blue(), alpha]);
+        if let Some(list) = &mut self.record {
+            list.push_dim(r0, r1, src);
+            return;
+        }
+        let w = self.surface.width() as usize;
         let pixels: &mut [u32] = bytemuck::cast_slice_mut(self.surface.data_mut());
-        for p in &mut pixels[range] {
+        for p in &mut pixels[r0 * w..r1 * w] {
             *p = over(*p, src, false);
         }
     }

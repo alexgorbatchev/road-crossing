@@ -1,9 +1,12 @@
 package dev.gpui.mobile;
 
+import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.os.Bundle;
+import android.view.WindowManager.LayoutParams;
 
 /** Preserve the first pointer and the timestamps Android supplied, including
  * historical samples batched by the input dispatcher. */
@@ -15,10 +18,27 @@ public final class CrossingActivity extends GpuiInputActivity {
         // Route touches through the Activity instead of NativeActivity's
         // mouse emulation, which drops pointer identity and cancellation.
         getWindow().takeInputQueue(null);
+        // Keep a single full-height surface even when the camera cutout
+        // extends beyond the status bar. Only the controls need padding.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            LayoutParams params = getWindow().getAttributes();
+            params.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(params);
+        }
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
             float density = getResources().getDisplayMetrics().density;
-            event(7, insets.getSystemWindowInsetTop()/density,
-                    insets.getSystemWindowInsetBottom()/density, SystemClock.uptimeMillis(), 0);
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    top = Math.max(top, cutout.getSafeInsetTop());
+                    bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                }
+            }
+            event(7, top/density, bottom/density, SystemClock.uptimeMillis(), 0);
             return view.onApplyWindowInsets(insets);
         });
     }
@@ -73,6 +93,13 @@ public final class CrossingActivity extends GpuiInputActivity {
     @Override public void onWindowFocusChanged(boolean focused) {
         signal(focused ? 6 : 5);
         super.onWindowFocusChanged(focused);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Reopening a singleTask activity can pause and resume it without
+        // a window focus change. Re-enable input, leaving play paused.
+        if (hasWindowFocus()) signal(6);
     }
 
     @Override protected void onPause() {

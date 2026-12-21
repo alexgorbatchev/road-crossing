@@ -63,7 +63,28 @@ test-affected $base="":
 coverage:
     cargo llvm-cov --locked --lib --ignore-filename-regex '/tests\.rs$' --fail-under-lines 90 --fail-under-functions 90
 
-check: fmt-check lint lint-host test
+# Measure rendering, missed frame budgets and allocation traffic on the host.
+perf-frames $runs="1":
+    cargo run --locked --release --example performance -- "$runs"
+
+# Collect RSS for the game process alone, excluding Cargo and the sampler.
+perf-memory:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    executable=$(cargo build --release --locked --example performance --message-format=json-render-diagnostics | jq -er 'select(.target.name == "performance" and .executable) | .executable')
+    uv run --no-project python3 -I scripts/profile/measure.py --isolate-env --memmap \
+        --warmup 0.2 --duration 5 --interval 0.05 --max-rss 48MiB -- "$executable" --loop
+
+# Measure a running game without changing devices, relaunching or sending input.
+perf-android $serial:
+    bash android/measure.sh "$serial"
+
+# Set PERF_SERIAL to include fresh Android presentations and app memory.
+perf: perf-frames perf-memory
+    bash android/test-frame-stats.sh
+    @if [ -n "${PERF_SERIAL:-}" ]; then just perf-android "$PERF_SERIAL"; fi
+
+check: fmt-check lint lint-host test perf
 
 build $abi="arm64-v8a":
     bash android/package.sh "$abi"

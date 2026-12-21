@@ -57,6 +57,15 @@ impl Canvas<'_> {
         let baseline = y * self.ratio + FONT.cap * scale * 0.5;
         let paint = Self::paint(color, 255);
         let f = scale as f32;
+        if let Some(list) = &mut self.record {
+            for g in glyphs {
+                if let Some(path) = &g.path {
+                    list.push_glyph(path, f, left as f32, baseline as f32, color);
+                }
+                left += (g.advance + spacing) * scale;
+            }
+            return;
+        }
         for g in glyphs {
             if let Some(path) = &g.path {
                 let transform = Transform::from_row(f, 0., 0., -f, left as f32, baseline as f32);
