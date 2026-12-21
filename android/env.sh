@@ -1,0 +1,17 @@
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+latest() { find "$1" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1; }
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(latest "$ANDROID_HOME/ndk")}"
+llvm=$(latest "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt")/bin
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=-Wl,-z,max-page-size=16384"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export CXX_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER++"
+export AR_aarch64_linux_android="$llvm/llvm-ar"
+export RANLIB_aarch64_linux_android="$llvm/llvm-ranlib"
+export RUST_FONTCONFIG_DLOPEN=on
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$llvm/x86_64-linux-android26-clang"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS"
+export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+export CXX_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER++"
+export AR_x86_64_linux_android="$llvm/llvm-ar"
+export RANLIB_x86_64_linux_android="$llvm/llvm-ranlib"
