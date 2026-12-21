@@ -9,6 +9,45 @@ pub(super) fn scatter(seed: u32, tile: u32) -> u32 {
     n ^ (n >> 15)
 }
 
+/// Tile coordinates in the plane of the track. The camera changes the
+/// projected span with depth. Use one tangent for both rails and rotate
+/// that tangent a quarter turn for the timbers, including their end faces.
+struct Track {
+    origin: Point,
+    along: Point,
+    across: Point,
+}
+
+impl Track {
+    fn new(canvas: &Canvas<'_>, row: f64) -> Self {
+        let origin = canvas.project(4., row, 0.);
+        let next = canvas.project(5., row, 0.);
+        let (dx, dy) = (next.0 - origin.0, next.1 - origin.1);
+        // The two sides of the track bed are PITCH apart vertically.
+        let depth = PITCH * dx / (dx * dx + dy * dy);
+        Self {
+            origin,
+            along: (dx, dy),
+            across: (-dy * depth, dx * depth),
+        }
+    }
+
+    fn piece(&self, c: &mut Canvas<'_>, (u, v): Point, (w, h): Point, color: Color) {
+        let point = |x: f64, y: f64| {
+            (
+                self.origin.0 + self.along.0 * x + self.across.0 * y,
+                self.origin.1 + self.along.1 * x + self.across.1 * y,
+            )
+        };
+        let (l, r, t, b) = (u - w * 0.5, u + w * 0.5, v - h * 0.5, v + h * 0.5);
+        c.polygon(
+            &[point(l, t), point(r, t), point(r, b), point(l, b)],
+            color,
+            255,
+        );
+    }
+}
+
 impl Canvas<'_> {
     fn visible_rows(&self, g: &Game) -> (i32, i32) {
         // Android may briefly report a very narrow surface during resize.
@@ -40,7 +79,7 @@ impl Canvas<'_> {
                         0x1794b8
                     }
                 }
-                Kind::Track => 0xbd9471,
+                Kind::Track => 0x545361,
                 _ => [0x90d763, 0x9bda64, 0x87d162, 0x96d861][hash as usize % 4],
             };
             self.tile(4., y, 0., 24., 1.02, ground);
@@ -86,51 +125,38 @@ impl Canvas<'_> {
         }
     }
     fn sleepers(&mut self, row: f64) {
-        // Project the centre once. Projecting each end separately makes
-        // the ties fan out as the lane width and camera drift change.
-        let w = 0.12 * self.span(row);
-        let h = 0.47 * PITCH / (1. + SLOPE * SLOPE);
-        for i in -14..36 {
-            let (x, y) = self.project(i as f64 * 0.44, row, 0.);
-            let corner =
-                |along: f64, across: f64| (x + along - SLOPE * across, y + SLOPE * along + across);
-            self.polygon(
-                &[corner(-w, -h), corner(w, -h), corner(w, h), corner(-w, h)],
-                0x775856,
-                255,
-            );
+        let track = Track::new(self, row);
+        // Leave ballast visible around all four edges of each timber.
+        for i in -18..=18 {
+            let u = i as f64 * 0.5;
+            track.piece(self, (u, 0.), (0.22, 0.90), 0x824737);
+            track.piece(self, (u, -0.02), (0.22, 0.86), 0xd98d53);
+            track.piece(self, (u - 0.097, -0.02), (0.026, 0.86), 0xffbd78);
         }
     }
+
+    pub(super) fn rails(&mut self, row: f64, phase: u64) {
+        let track = Track::new(self, row);
+        let warning = phase < WARNING - 250;
+        for v in [-0.215, 0.215] {
+            if warning {
+                let glow = ((WARNING - 250 - phase) as f64 / 175.).min(1.);
+                track.piece(self, (0., v), (20., 0.12 + 0.16 * glow), 0xff493e);
+                track.piece(self, (0., v), (20., 0.12 + 0.04 * glow), 0xff9b56);
+            }
+            let steel = if warning { CREAM } else { 0xb9c9ce };
+            track.piece(self, (0., v), (20., 0.12), INK);
+            track.piece(self, (0., v - 0.025), (20., 0.074), steel);
+        }
+    }
+
     pub(super) fn world(&mut self, g: &Game, layout: Layout) {
         let (first, last) = self.visible_rows(g);
         for row in first.max(0)..=last {
             let lane = g.course.lane(row);
             let y = row as f64;
             match lane.kind {
-                Kind::Track => {
-                    let phase = lane.clock(g.time);
-                    for offset in [-0.27, 0.27] {
-                        let v = y + offset;
-                        if phase < WARNING - 250 {
-                            let glow = ((WARNING - 250 - phase) as f64 / 175.).min(1.);
-                            self.tile(4., v, 0., 24., 0.12 + 0.22 * glow, 0xff493e);
-                            self.tile(4., v, 0., 24., 0.12 + 0.10 * glow, 0xff9b56)
-                        }
-                        self.tile(4., v, 0., 24., 0.12, INK);
-                        self.tile(
-                            4.,
-                            v + 0.03,
-                            0.,
-                            24.,
-                            0.075,
-                            if phase < WARNING - 250 {
-                                CREAM
-                            } else {
-                                0xb9c9ce
-                            },
-                        )
-                    }
-                }
+                Kind::Track => self.rails(y, lane.clock(g.time)),
                 Kind::Logs | Kind::Stones => {
                     let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
                     for j in 0..28u32 {

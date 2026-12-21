@@ -52,6 +52,59 @@ fn projection_retains_the_step_lane_incline_and_visible_edges() {
     }
 }
 
+fn check_sleepers(c: &Canvas<'_>, side: f64, steel: Color) {
+    let color = |x: f64, y: f64| {
+        let i = (y * c.ratio) as usize * c.surface.width() as usize + (x * c.ratio) as usize;
+        u32::from_le_bytes(c.surface.data()[4 * i..4 * i + 4].try_into().unwrap()) & 0xffffff
+    };
+    // Measure the slope of the visible steel independently of the projection.
+    let head = |column| {
+        let (x, y) = c.project(column, 31., 0.);
+        let hits: Vec<_> = (1..24)
+            .map(|i| y + side * i as f64 / c.ratio)
+            .filter(|&v| color(x, v) == steel)
+            .collect();
+        assert!(!hits.is_empty(), "missing rail at {x},{y}");
+        (x, hits.iter().sum::<f64>() / hits.len() as f64)
+    };
+    let (x1, y1) = head(0.);
+    let (x2, y2) = head(8.);
+    let slope = (y2 - y1) / (x2 - x1);
+    let unit = 1. / slope.hypot(1.);
+    for i in -8..=24 {
+        let (u, v) = c.project(i as f64 * 0.5, 31., 0.);
+        if !(10.0..350.).contains(&u) {
+            continue;
+        }
+        // Walk the rail normal out to the exposed end. The timber should
+        // stay centered within a pixel, with gray ballast on both sides.
+        for across in [0., side * 9.6] {
+            let sample = |along: f64| {
+                let x = u + (along - slope * across) * unit;
+                let y = v + (across + slope * along) * unit;
+                let pixel = color(x, y);
+                (pixel >> 16, pixel & 255)
+            };
+            for along in [-5.5, 5.5] {
+                let (r, b) = sample(along);
+                assert!(r < 110 && b >= r, "missing ballast by tie {i}");
+            }
+            let wood = |&j: &i32| {
+                let (r, b) = sample(j as f64 / c.ratio);
+                r > b + 60
+            };
+            let mut face = (-10..=10).filter(wood);
+            let left = face.next().expect("missing timber");
+            let right = face.next_back().expect("narrow timber");
+            assert!(
+                right - left >= 9 && (left + right).abs() <= 2,
+                "camera {}, tie {i}, offset {across}: edges at {left} and {right}",
+                c.camera
+            );
+        }
+    }
+}
+
 #[test]
 fn sleepers_stay_square_to_the_rails_across_the_screen_during_scroll() {
     let mut renderer = Renderer::default();
@@ -62,28 +115,13 @@ fn sleepers_stay_square_to_the_rails_across_the_screen_during_scroll() {
     g.score = 30;
     g.course.prepare(g.score);
     assert_eq!(g.course.lane(31).kind, Kind::Track);
-    // Sample both ends of each tie before the rails are laid over it.
-    // The direction normal to the track is (-SLOPE, 1) in screen space.
     for camera in [21., 25.25, 30., 31.5, 35.] {
         c.camera = camera;
-        c.terrain(&g);
-        for i in -14..36 {
-            let (u, v) = c.project(i as f64 * 0.44, 31., 0.);
-            if !(10.0..350.).contains(&u) {
-                continue;
-            }
-            for across in [-9.5, 9.5] {
-                for along in [-5., -2., 2., 5.] {
-                    let x = ((u + along - SLOPE * across) * c.ratio) as usize;
-                    let y = ((v + across + SLOPE * along) * c.ratio) as usize;
-                    let p = c.surface.pixels()[720 * y + x];
-                    let wood = (p.blue(), p.green(), p.red()) == (0x77, 0x58, 0x56);
-                    assert_eq!(
-                        wood,
-                        along.abs() < 3.,
-                        "camera {camera}, tie {i} at {x},{y}"
-                    );
-                }
+        for (phase, steel) in [(WARNING, 0xb9c9ce), (0, CREAM)] {
+            c.terrain(&g);
+            c.rails(31., phase);
+            for side in [-1., 1.] {
+                check_sleepers(&c, side, steel);
             }
         }
     }
