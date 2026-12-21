@@ -2,7 +2,7 @@
 
 Road Crossing began as a hackweek challenge at an SF AI meetup. The goal is a single-player Android game with sound and local score tracking.
 
-This initial project opens an empty portrait GPUI Mobile window. Gameplay, scoring and audio are still to come.
+This initial project opens an empty portrait GPUI Mobile window. The [gameplay design](gameplay.md) covers movement, hazards, scoring and audio.
 
 ## Build
 
