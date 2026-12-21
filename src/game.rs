@@ -1,0 +1,381 @@
+//! Simulation time is measured in milliseconds of foreground play.
+use crate::course::*;
+use crate::sound::Cue;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cause {
+    Traffic,
+    Water,
+    Train,
+    Drift,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Play,
+    Pause,
+    Confirm,
+    Countdown(u64),
+    Impact(Cause, u64),
+    Result(Cause),
+}
+#[derive(Clone, Copy, Debug)]
+struct Hop {
+    facing_at_takeoff: Option<Direction>,
+    start: u64,
+    from: (f64, f64),
+    to: (f64, f64),
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub best: i32,
+    pub muted: bool,
+}
+impl Settings {
+    pub fn load(s: &str) -> Self {
+        let mut words = s.split_whitespace();
+        let best = words
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or_default()
+            .max(0);
+        Self {
+            best,
+            muted: words.next() == Some("off"),
+        }
+    }
+    pub fn save(self) -> String {
+        format!("{} {}\n", self.best, if self.muted { "off" } else { "on" })
+    }
+}
+
+pub struct Game {
+    pub course: Course,
+    pub time: u64,
+    pub x: f64,
+    pub y: f64,
+    pub score: i32,
+    pub initial_best: i32,
+    pub settings: Settings,
+    pub mode: Mode,
+    pub facing: Direction,
+    pub started: bool,
+    pub edge: i32,
+    pub cues: Vec<Cue>,
+    pub bump_until: u64,
+    pub level_until: u64,
+    pub record_until: u64,
+    hop: Option<Hop>,
+    ready: u64,
+    queued: Option<Direction>,
+    camera_start: f64,
+    camera_time: u64,
+    pub(crate) seed: u64,
+}
+
+impl Game {
+    pub fn new(seed: u64, settings: Settings) -> Self {
+        Self {
+            course: Course::new(seed),
+            time: 0,
+            x: 4.,
+            y: 0.,
+            score: 0,
+            initial_best: settings.best,
+            settings,
+            mode: Mode::Play,
+            facing: Direction::Up,
+            started: false,
+            edge: 0,
+            cues: vec![],
+            bump_until: 0,
+            level_until: 0,
+            record_until: 0,
+            hop: None,
+            ready: 0,
+            queued: None,
+            camera_start: 0.,
+            camera_time: 0,
+            seed,
+        }
+    }
+    pub fn retry(&mut self) {
+        let mut seeds = Random(self.seed);
+        let seed = seeds.next_u32() as u64 | (seeds.next_u32() as u64) << 32;
+        *self = Self::new(seed, self.settings)
+    }
+    pub fn pause(&mut self) {
+        if matches!(self.mode, Mode::Play | Mode::Countdown(_)) {
+            self.queued = None;
+            self.cues.clear();
+            self.mode = Mode::Pause;
+        }
+    }
+    pub fn resume(&mut self) {
+        self.mode = if self.started {
+            Mode::Countdown(3000)
+        } else {
+            Mode::Play
+        };
+    }
+    pub fn camera(&self) -> f64 {
+        let t = ((self.time - self.camera_time) as f64 / 350.).min(1.);
+        self.camera_start + (self.score as f64 - self.camera_start) * t * t * (3. - 2. * t)
+    }
+    pub fn level(&self) -> i32 {
+        1 + self.score / 15
+    }
+    pub(crate) fn takeoff(&self) -> Option<(Option<Direction>, u64)> {
+        self.hop.map(|h| (h.facing_at_takeoff, self.time - h.start))
+    }
+    pub fn height(&self) -> f64 {
+        self.hop.map_or(0., |h| {
+            let t = (self.time - h.start) as f64 / HOP as f64;
+            2. * t * (1. - t)
+        })
+    }
+    pub fn squash(&self) -> f64 {
+        if self.hop.is_none() && self.ready > self.time {
+            (self.ready - self.time) as f64 / (STEP - HOP) as f64
+        } else {
+            0.
+        }
+    }
+    pub fn command(&mut self, dir: Direction) {
+        if self.mode != Mode::Play {
+            return;
+        }
+        if self.time < self.ready {
+            if self.ready - self.time <= 100 && self.queued.is_none() {
+                self.queued = Some(dir)
+            }
+            return;
+        }
+        let row = self.y as i32;
+        // Integrating a current in differently sized frames can leave a
+        // half-column tie a few ulps from the mathematical midpoint.
+        let col = (self.x - 0.5 - 1e-10).ceil().clamp(0., 8.);
+        let (x, y) = match dir {
+            Direction::Up => (col, row + 1),
+            Direction::Down => (col, row - 1),
+            Direction::Left => (self.x - 1., row),
+            Direction::Right => (self.x + 1., row),
+        };
+        if !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x)
+            || y < 0.max(self.score - 2)
+            || self.course.lane(y).blocked(x as i32)
+        {
+            self.bump_until = self.time + 120;
+            self.cues.push(Cue::Bump);
+            return;
+        }
+        self.hop = Some(Hop {
+            facing_at_takeoff: self.started.then_some(self.facing),
+            start: self.time,
+            from: (self.x, self.y),
+            to: (x.clamp(LEFT, RIGHT), y as f64),
+        });
+        self.started = true;
+        self.facing = dir;
+        self.edge = 0;
+        self.ready = self.time + STEP;
+        self.cues.push(Cue::Hop);
+    }
+    fn lose(&mut self, cause: Cause) {
+        self.hop = None;
+        self.edge = 0;
+        self.queued = None;
+        self.mode = Mode::Impact(cause, 500);
+        self.cues.clear();
+        self.cues.push(Cue::Loss(cause));
+    }
+    fn touchdown(&mut self) {
+        let row = self.y as i32;
+        let lane = self.course.lane(row);
+        if matches!(lane.kind, Kind::Logs | Kind::Stones) && !lane.supports(self.time, self.x) {
+            self.lose(Cause::Water);
+            return;
+        }
+        self.cues.push(match lane.kind {
+            Kind::Logs => Cue::Wood,
+            Kind::Stones => Cue::Click,
+            _ => Cue::Step,
+        });
+        if row > self.score {
+            self.camera_start = self.camera();
+            self.camera_time = self.time;
+            self.score = row;
+            if self.score % 15 == 0 {
+                self.level_until = self.time + 950
+            }
+            if self.score > self.settings.best {
+                if self.settings.best == self.initial_best {
+                    self.record_until = self.time + 1000;
+                    self.cues.push(Cue::Best)
+                }
+                self.settings.best = self.score;
+            }
+            self.course.prepare(self.score);
+        }
+    }
+    pub(crate) fn warning_rows(&self) -> std::ops::RangeInclusive<i32> {
+        (self.score - 2).max(0)..=self.score + 7
+    }
+    fn warn(&mut self, previous: u64) {
+        for row in self.warning_rows() {
+            let lane = self.course.lane(row);
+            if lane.kind != Kind::Track {
+                continue;
+            }
+            let a = lane.clock(previous);
+            let b = lane.clock(self.time);
+            if b < a || (a < 500 && b >= 500) {
+                self.cues.push(Cue::Bell)
+            }
+        }
+        let lane = self.course.lane(self.y as i32);
+        let edge = if self.hop.is_some() || lane.kind != Kind::Logs {
+            0
+        } else if lane.speed > 0. && self.x >= RIGHT - 1. {
+            1
+        } else if lane.speed < 0. && self.x <= LEFT + 1. {
+            -1
+        } else {
+            0
+        };
+        if self.edge == 0 && edge != 0 {
+            self.cues.push(Cue::Tick)
+        }
+        self.edge = edge;
+    }
+    pub fn advance(&mut self, mut ms: u64) {
+        while ms > 0 {
+            match self.mode {
+                Mode::Play => {}
+                Mode::Impact(cause, left) => {
+                    self.time += ms.min(left);
+                    self.mode = if ms >= left {
+                        Mode::Result(cause)
+                    } else {
+                        Mode::Impact(cause, left - ms)
+                    };
+                    break;
+                }
+                Mode::Countdown(left) => {
+                    if ms < left {
+                        self.mode = Mode::Countdown(left - ms);
+                        break;
+                    }
+                    self.mode = Mode::Play;
+                    ms -= left;
+                    continue;
+                }
+                _ => break,
+            }
+            let mut dt = ms.min(32);
+            if let Some(h) = self.hop {
+                dt = dt.min(h.start + HOP - self.time)
+            } else if self.ready > self.time {
+                dt = dt.min(self.ready - self.time)
+            }
+            let before = self.time;
+            let (mut x, y) = if let Some(h) = self.hop {
+                let t = (before + dt - h.start) as f64 / HOP as f64;
+                (
+                    h.from.0 + (h.to.0 - h.from.0) * t,
+                    h.from.1 + (h.to.1 - h.from.1) * t,
+                )
+            } else {
+                let lane = self.course.lane(self.y as i32);
+                let speed = if lane.kind == Kind::Logs {
+                    lane.speed
+                } else {
+                    0.
+                };
+                (self.x + speed * dt as f64 / 1000., self.y)
+            };
+            let mut first = None;
+            for row in self.y.min(y).floor() as i32..=self.y.max(y).ceil() as i32 {
+                let lane = self.course.lane(row);
+                let (cause, depth) = match lane.kind {
+                    Kind::Road => (Cause::Traffic, 0.65),
+                    Kind::Track => (Cause::Train, 0.70),
+                    _ => continue,
+                };
+                let dx = lane.speed * dt as f64 / 1000.;
+                lane.visit(before, -2., 10., |b| {
+                    if let Some(t) = sweep(
+                        (self.x - b.x, self.y - row as f64),
+                        (x - b.x - dx, y - row as f64),
+                        (b.len / 2. + 0.25, depth),
+                    ) && first.is_none_or(|(old, _)| t < old)
+                    {
+                        first = Some((t, cause))
+                    }
+                });
+            }
+            if self.hop.is_none() && !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x) {
+                first = Some(((x.clamp(LEFT, RIGHT) - self.x) / (x - self.x), Cause::Drift))
+            }
+            if let Some((t, cause)) = first {
+                self.x += (x - self.x) * t;
+                self.y += (y - self.y) * t;
+                // A relative sweep can put an exact millisecond a few ulps
+                // above an integer. Don't add a frame-dependent millisecond
+                // to the effect clock in that case.
+                let elapsed = (dt as f64 * t - 1e-8).ceil() as u64;
+                self.time += elapsed;
+                ms -= elapsed;
+                self.lose(cause);
+                continue;
+            }
+            if self.hop.is_none() {
+                x = x.clamp(LEFT, RIGHT)
+            }
+            self.x = x;
+            self.y = y;
+            self.time += dt;
+            ms -= dt;
+            if self.hop.is_some_and(|h| h.start + HOP == self.time) {
+                self.hop = None;
+                self.touchdown();
+            }
+            if self.mode == Mode::Play {
+                self.warn(before);
+                if self.time == self.ready
+                    && let Some(dir) = self.queued.take()
+                {
+                    self.command(dir)
+                }
+            }
+        }
+    }
+}
+
+// Open slabs in relative ground coordinates. A single shared instant of
+// tangency is safe, including at the end of the step.
+fn sweep(start: (f64, f64), end: (f64, f64), half: (f64, f64)) -> Option<f64> {
+    let (mut near, mut far) = (0f64, 1f64);
+    for (a, b, r) in [(start.0, end.0, half.0), (start.1, end.1, half.1)] {
+        let v = b - a;
+        if v.abs() < 1e-12 {
+            if a.abs() >= r - 1e-12 {
+                return None;
+            }
+        } else {
+            let (t, u) = ((-r - a) / v, (r - a) / v);
+            near = near.max(t.min(u));
+            far = far.min(t.max(u));
+        }
+    }
+    (near + 1e-12 < far).then_some(near)
+}
+
+#[cfg(test)]
+mod tests;

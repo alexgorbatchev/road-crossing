@@ -16,11 +16,13 @@ jar=$(latest "$ANDROID_HOME/platforms")/android.jar
 mobile=$(cargo metadata --locked --format-version 1 --filter-platform "$target" |
     jq -er '.packages[] | select(.name=="gpui-pre-mobile") | .manifest_path')
 bridge=$(dirname "$mobile")/example/android/gradle/app/src/main/java/dev/gpui/mobile
-mkdir -p "$work/lib/$abi" "$work/classes" "$work/gen"
+mkdir -p "$work/lib/$abi" "$work/classes" "$work/gen" "$work/assets"
+cp assets/fredoka/OFL.txt "$work/assets/Fredoka-OFL.txt"
+"$tools/aapt2" compile --dir android/res -o "$work/resources.zip"
 "$tools/aapt2" link -I "$jar" --manifest android/AndroidManifest.xml --version-code 1 --version-name 0.1.0 \
-    --java "$work/gen" -o "$work/app.apk"
+    -A "$work/assets" --java "$work/gen" -o "$work/app.apk" "$work/resources.zip"
 javac -source 11 -target 11 -Xlint:-options -classpath "$jar" -d "$work/classes" \
-    "$bridge"/{GpuiClipboard,GpuiInputActivity,GpuiPlatformView,GpuiCamera,GpuiVideoPlayer}.java
+    android/CrossingActivity.java "$bridge"/{GpuiClipboard,GpuiInputActivity,GpuiPlatformView,GpuiCamera,GpuiVideoPlayer}.java
 mapfile -d "" -t classes < <(find "$work/classes" -name "*.class" -print0)
 "$tools/d8" --release --min-api 26 --lib "$jar" --output "$work" "${classes[@]}"
 out=$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)

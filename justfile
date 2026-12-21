@@ -6,21 +6,72 @@ setup:
     cargo fetch --locked
 
 fmt:
-    cargo fmt
+    cargo fmt --all
 
 fmt-check:
-    cargo fmt --check
+    cargo fmt --all -- --check
 
 lint $target="aarch64-linux-android":
     bash -ec 'source android/env.sh; cargo clippy --release --locked --target "$target" -- -D warnings'
 
-test:
-    cargo test --locked
+lint-host:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
 
-check: fmt-check lint test
+[positional-arguments]
+test *args:
+    cargo test --workspace --locked "$@"
+
+# Select host tests using both sides of renames and any new, untracked inputs.
+test-affected $base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z $base ]]; then base=$(git merge-base HEAD origin/main); fi
+    changes=$(git diff --name-only --no-renames "$base" --)
+    new=$(git ls-files --others --exclude-standard)
+    declare -A selected=()
+    all=false
+    while IFS= read -r path; do
+        case "$path" in
+            ""|*.md|docs/*|.gitignore|assets/fredoka/OFL.txt) ;;
+            src/android.rs|src/playback.rs|android/*)
+                echo "$path uses the Android device checks" ;;
+            src/*/tests.rs)
+                module=${path#src/}
+                selected[${module%%/*}]=1 ;;
+            src/art/*|assets/fredoka/*) selected[art]=1 ;;
+            src/input.rs) selected[input]=1; selected[art]=1 ;;
+            Cargo.*|src/lib.rs|src/course.rs|src/game.rs|src/sound.rs|justfile)
+                echo "$path affects the shared crate"
+                all=true ;;
+            *)
+                echo "$path has unknown impact in road-crossing"
+                all=true ;;
+        esac
+    done <<< "$changes"$'\n'"$new"
+    if "$all"; then
+        echo "Selecting all road-crossing tests"
+        exec just test
+    elif (( ${#selected[@]} == 0 )); then
+        echo "No host tests affected"
+    else
+        filters=()
+        for module in "${!selected[@]}"; do filters+=("$module::tests"); done
+        echo "Selecting ${filters[*]}"
+        exec just test --lib -- "${filters[@]}"
+    fi
+
+coverage:
+    cargo llvm-cov --locked --lib --ignore-filename-regex '/tests\.rs$' --fail-under-lines 90 --fail-under-functions 90
+
+check: fmt-check lint lint-host test
 
 build $abi="arm64-v8a":
     bash android/package.sh "$abi"
+
+# Launch the installed APK on the selected device.
+[positional-arguments]
+run serial *args:
+    serial=$1; shift; adb -s "$serial" shell am start -W -n io.github.alexgorbatchev.roadcrossing/dev.gpui.mobile.CrossingActivity "$@"
 
 capture $serial $state:
     bash android/capture.sh "$serial" "$state"

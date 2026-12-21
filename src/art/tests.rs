@@ -1,0 +1,679 @@
+use super::*;
+use crate::{
+    course::{PERIOD, WARNING},
+    game::{Cause, Direction, Mode},
+};
+
+const PHONE: Layout = Layout {
+    w: 412.,
+    h: 732.,
+    top: 39.,
+    bottom: 48.,
+};
+fn board(renderer: &mut Renderer) -> Canvas<'_> {
+    Canvas {
+        renderer,
+        surface: Pixmap::new(360, 640).unwrap(),
+        ratio: 1.,
+        scale: 1.,
+        height: 640.,
+        camera: 0.,
+    }
+}
+
+fn pixel_count(data: &[u8], color: Color) -> usize {
+    let bgra = (0xff000000 | color).to_le_bytes();
+    data.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| **p == bgra)
+        .count()
+}
+
+#[test]
+fn projection_retains_the_step_lane_incline_and_visible_edges() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    let (u, v) = c.project(4., 0., 0.);
+    let (f, g) = c.project(4., 1., 0.);
+    assert_eq!(2. * (f - u), 24.);
+    assert!((2. * (v - g) - 44.616).abs() < 1e-8);
+    let (x, y) = c.project(7., 1., 0.);
+    let slope = (y - g) / (x - f);
+    assert!((slope - 0.266).abs() < 1e-8);
+    assert!((2. * (v - g + slope * (f - u)) - 51.).abs() < 1e-8);
+    for aspect in [1.5, 1280. / 720., 2342. / 1080.] {
+        c.height = 360. * aspect;
+        for d in -20..=70 {
+            let (l, top) = c.project(-0.5, d as f64 / 10., 0.);
+            let (r, bottom) = c.project(8.5, d as f64 / 10., 0.);
+            assert!(l > 0. && r < 360. && top > 100. && bottom < c.height - 38.);
+        }
+    }
+}
+
+#[test]
+fn depth_testing_is_independent_of_the_order_of_overlapping_solids() {
+    let mut renderer = Renderer::default();
+    let mut draw = |colors: [Color; 2]| {
+        let mut c = board(&mut renderer);
+        let mut model = Model::new(&c, (180., 320.), 0., Rect(-40., -60., 80., 100.), 3);
+        for color in colors {
+            let z = if color == GOLD { 0.36 } else { 0. };
+            model.solid(Pose::new().at(0., 0., z), (1., 1., 0.34), 0.02, color);
+        }
+        model.draw(&mut c);
+        c.surface.take()
+    };
+    let a = draw([GOLD, INK]);
+    let b = draw([INK, GOLD]);
+    assert_eq!(a.iter().zip(b).filter(|(x, y)| **x != *y).count(), 0);
+    let p = (320 * 360 + 180) * 4;
+    assert!(
+        a[p + 2] > a[p],
+        "the nearer gold face should hide the lower blue face"
+    );
+    assert!(
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (1..255).contains(&p[3]))
+    );
+}
+
+#[test]
+fn courier_changes_silhouette_with_facing_hop_and_landing() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(44, Default::default());
+    g.started = true;
+    let mut poses = Vec::new();
+    for dir in [
+        Direction::Up,
+        Direction::Down,
+        Direction::Left,
+        Direction::Right,
+    ] {
+        g.facing = dir;
+        let mut c = board(&mut renderer);
+        c.fox(&g);
+        let shape: Vec<_> = c
+            .surface
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3] > 180)
+            .collect();
+        assert!(shape.iter().filter(|p| **p).count() > 430);
+        assert!(!poses.contains(&shape));
+        poses.push(shape);
+    }
+    g.command(Direction::Up);
+    let mut tops = Vec::new();
+    for dt in [0, 100, 100, 67] {
+        g.advance(dt);
+        let mut c = board(&mut renderer);
+        c.fox(&g);
+        let top = c
+            .surface
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|p| p[3] > 180)
+            .unwrap()
+            / 360;
+        tops.push(top);
+    }
+    assert!(tops[1] + 20 < tops[0]);
+    assert!(tops[1] < tops[2]);
+    assert!(tops[2] > tops[3]);
+}
+
+#[test]
+fn caches_are_deterministic_and_invalidate_at_new_pixel_density() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(128, Default::default());
+    g.advance(765);
+    let start = renderer.render(&g, PHONE, 360, 640);
+    assert!(start.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert!(pixel_count(&start, INK) > 6000);
+    assert!(pixel_count(&start, CREAM) > 350);
+    let first = renderer.figures.len();
+    assert!(first > 8);
+    assert!(start == renderer.render(&g, PHONE, 360, 640));
+    assert_eq!(first, renderer.figures.len());
+    let tall = renderer.render(&g, Layout { h: 893., ..PHONE }, 540, 1171);
+    assert_eq!(tall.len(), 540 * 1171 * 4);
+    assert!(tall.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert!(start == renderer.render(&g, PHONE, 360, 640));
+    g.score = 106;
+    g.course.prepare(g.score);
+    g.y = g.score as f64;
+    let transient = renderer.render(&g, Layout { w: 1., ..PHONE }, 2, 640);
+    assert_eq!(transient.len(), 2 * 640 * 4);
+}
+
+#[test]
+fn pause_freezes_entire_frame_and_menu_choices_change_pixels() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(8, Default::default());
+    g.command(Direction::Left);
+    g.advance(110);
+    g.pause();
+    let mut render = |game: &Game| renderer.render(game, PHONE, 180, 320);
+    let saved = render(&g);
+    g.advance(30000);
+    assert!(saved == render(&g));
+    g.settings.muted = true;
+    let muted = render(&g);
+    let differences = muted
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(saved.as_chunks::<4>().0.iter())
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| i / 180)
+        .collect::<Vec<_>>();
+    assert!(!differences.is_empty() && differences.iter().all(|v| (174..198).contains(v)));
+    g.mode = Mode::Confirm;
+    assert!(muted != render(&g));
+    g.resume();
+    let countdown = render(&g);
+    g.advance(1000);
+    assert!(countdown != render(&g));
+    g.advance(2000);
+    assert!(countdown != render(&g));
+}
+
+#[test]
+fn warnings_follow_the_rail_clock_and_drift_direction() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(2, Default::default());
+    g.score = 30;
+    g.course.prepare(g.score);
+    g.y = 30.;
+    g.started = true;
+    g.time = PERIOD * 2 - g.course.lane(31).clock(0);
+    let warning = renderer.render(&g, PHONE, 360, 640);
+    g.time += WARNING - 250;
+    let clear = renderer.render(&g, PHONE, 360, 640);
+    assert!(pixel_count(&warning, 0xff493e) > pixel_count(&clear, 0xff493e) + 300);
+    assert!(pixel_count(&warning, 0xff261f) > 30);
+    assert!(pixel_count(&warning, 0xc92244) > 250);
+    g.time += 600;
+    let train = renderer.render(&g, PHONE, 360, 640);
+    assert!(train != clear);
+    assert!(
+        renderer
+            .figures
+            .keys()
+            .any(|key| matches!(key, Asset::Train { nose: true, .. }))
+    );
+    g.score = 16;
+    g.y = 16.;
+    g.x = 0.;
+    g.level_until = g.time + 950;
+    g.record_until = g.time + 1000;
+    let regular = renderer.render(&g, PHONE, 180, 320);
+    g.edge = -1;
+    assert!(pixel_count(&renderer.render(&g, PHONE, 180, 320), INK) > pixel_count(&regular, INK));
+}
+
+#[test]
+fn effects_and_cause_specific_results_have_distinct_frames() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(7, Default::default());
+    g.score = 15;
+    g.y = 16.;
+    g.settings.best = 15;
+    g.time = 2900;
+    g.started = true;
+    let mut results = Vec::new();
+    for cause in [Cause::Traffic, Cause::Water, Cause::Train, Cause::Drift] {
+        g.mode = Mode::Impact(cause, 330);
+        let effect = renderer.render(&g, PHONE, 180, 320);
+        g.mode = Mode::Result(cause);
+        let result = renderer.render(&g, PHONE, 180, 320);
+        assert!(!results.contains(&result));
+        assert!(pixel_count(&result, CREAM) > pixel_count(&effect, CREAM) + 2000);
+        results.push(result);
+    }
+    g.initial_best = 15;
+    assert!(renderer.render(&g, PHONE, 180, 320) != results[3]);
+}
+
+#[test]
+fn a_passing_van_hides_the_feet_but_leaves_the_head_visible() {
+    // Repro from a run where a safe fox appeared to stand on the roof.
+    let mut g = Game::new(1_797_827_409_159_492_234, Default::default());
+    g.started = true;
+    g.y = 4.;
+    g.score = 4;
+    g.time = 5637;
+    g.facing = Direction::Up;
+    let mut has_van = false;
+    g.course
+        .lane(3)
+        .visit(g.time, 4., 4., |b| has_van |= b.len > 2.);
+    assert!(has_van);
+    let mut renderer = Renderer::default();
+    let center = renderer.render(&g, PHONE, 360, 640);
+    g.x = 0.;
+    let away = renderer.render(&g, PHONE, 360, 640);
+    let changed = |y| {
+        let i = (y * 360usize + 175) * 4;
+        center[i..i + 40] != away[i..i + 40]
+    };
+    assert!((391..403).any(changed));
+    assert!(!(422..429).any(changed), "feet or shadow painted on roof");
+}
+
+#[test]
+fn new_courses_drop_offscreen_logs_and_stale_ground() {
+    let mut renderer = Renderer::default();
+    let mut g = Game::new(2, Default::default());
+    g.score = 16;
+    g.y = 16.;
+    g.time = 800;
+    renderer.render(&g, PHONE, 180, 320);
+    let logs = renderer
+        .figures
+        .keys()
+        .copied()
+        .filter(|k| matches!(k, Asset::Log { .. }))
+        .collect::<Vec<_>>();
+    assert!(!logs.is_empty());
+    let mut other = Game::new(72, Default::default());
+    other.score = 16;
+    other.y = 16.;
+    other.time = 800;
+    let next = renderer.render(&other, PHONE, 180, 320);
+    assert!(logs.iter().all(|k| !renderer.figures.contains_key(k)));
+    assert!(next == Renderer::default().render(&other, PHONE, 180, 320));
+}
+
+#[test]
+fn short_view_keeps_the_prompt_clear_of_the_navigation_bar() {
+    let mut renderer = Renderer::default();
+    let g = Game::new(7, Default::default());
+    let layout = Layout {
+        w: 320.,
+        h: 1100. / 2.25,
+        top: 26.,
+        bottom: 48.,
+    };
+    let mut c = board(&mut renderer);
+    c.surface = Pixmap::new(720, 1100).unwrap();
+    c.height = 550.;
+    c.ratio = 2.;
+    c.scale = 360. / layout.w;
+    c.hud(&g, layout);
+    let rows = c.surface.data().as_chunks::<{ 720 * 4 }>().0.iter();
+    // 48dp system bar and 12dp gutter at 2.25 physical pixels per dp.
+    assert!(
+        rows.skip(965)
+            .take(27)
+            .all(|row| row.iter().all(|b| *b == 0))
+    );
+}
+
+#[test]
+fn signal_feet_clear_the_sleeper_ends_and_far_warnings_clear_the_score() {
+    // Three simultaneous approaches in a recorded course. The far one
+    // arrives at the bottom of the score panel as the camera settles.
+    let mut g = Game::new(1_797_827_792_733_524_194, Default::default());
+    g.started = true;
+    g.score = 30;
+    g.y = 30.;
+    g.course.prepare(g.score);
+    g.time = PERIOD * 4 - g.course.lane(31).clock(0) + 360;
+    let mut renderer = Renderer::default();
+    let frame = renderer.render(&g, PHONE, 720, 1280);
+    let pixels = |left: usize, top: usize, width: usize, height: usize, color| {
+        (top..top + height)
+            .map(|y| {
+                let start = (720 * y + left) * 4;
+                pixel_count(&frame[start..start + width * 4], color)
+            })
+            .sum::<usize>()
+    };
+    // Unclipped arrow and light at the far left, below the status panels.
+    assert!(pixels(110, 184, 180, 110, 0xc92244) > 700);
+    assert!(pixels(110, 184, 180, 110, 0xff261f) > 100);
+    // The two nearest posts are on opposite sides of the strip.
+    for (x, y) in [(25, 732), (660, 695)] {
+        assert!(
+            pixels(x, y, 60, 36, 0x7e94a2) > 20,
+            "missing base at {x},{y}"
+        );
+    }
+}
+
+#[test]
+fn parcel_marks_stay_legible_on_light_colored_vans() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    c.vehicle(
+        crate::course::Body {
+            x: 4.,
+            len: 2.6,
+            paint: 3,
+        },
+        0.,
+        1.,
+    );
+    // Sample the two sides of the ribbon across the cream cargo roof.
+    let roof = |x: u32, y: u32| c.surface.pixel(x, y).unwrap().green();
+    let contrast = (167..175).map(|x| roof(x, 392)).min().unwrap();
+    assert!(contrast < 150, "emblem green channel {contrast}");
+}
+
+#[test]
+fn turning_into_a_hop_preserves_the_takeoff_pose() {
+    let mut g = Game::new(23, Default::default());
+    g.advance(415);
+    let mut renderer = Renderer::default();
+    let mut pose = |g: &Game| {
+        let mut c = board(&mut renderer);
+        c.fox(g);
+        c.surface.take()
+    };
+    for direction in [
+        Direction::Up,
+        Direction::Left,
+        Direction::Up,
+        Direction::Down,
+        Direction::Right,
+    ] {
+        let initial = pose(&g);
+        g.command(direction);
+        assert!(pose(&g) == initial, "instant flip toward {direction:?}");
+        g.advance(55);
+        assert!(pose(&g) != initial);
+        g.advance(212);
+    }
+}
+
+#[test]
+fn racing_stripes_are_distinct_from_the_cream_paint() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    c.vehicle(
+        crate::course::Body {
+            x: 4.,
+            len: 1.4,
+            paint: (1 << 11) | 3,
+        },
+        0.,
+        1.,
+    );
+    let dark_pixels = |x: u32, y: u32, w: u32| {
+        (x..x + w)
+            .filter(|u| c.surface.pixel(*u, y).unwrap().green() < 120)
+            .count()
+    };
+    // Project the forward racing stripe across the roof and hood.
+    assert!(dark_pixels(170, 400, 14) > 5);
+    assert!(dark_pixels(196, 414, 5) > 1);
+}
+
+#[test]
+fn hud_compositing_matches_the_vector_renderer_for_every_alpha() {
+    let mut src = Pixmap::new(256, 256).unwrap();
+    let mut dst = src.clone();
+    for (i, (p, q)) in src
+        .pixels_mut()
+        .iter_mut()
+        .zip(dst.pixels_mut())
+        .enumerate()
+    {
+        *p = tiny_skia::ColorU8::from_rgba(59, 32, 13, i as u8).premultiply();
+        let k = (i / 256) as u8;
+        *q = tiny_skia::ColorU8::from_rgba(k, 255 - k, k / 2, 255).premultiply();
+    }
+    let mut expected = dst.clone();
+    expected.draw_pixmap(
+        0,
+        0,
+        src.as_ref(),
+        &Default::default(),
+        Transform::identity(),
+        None,
+    );
+    overlay(&mut dst, &src);
+    assert_eq!(
+        dst.data()
+            .iter()
+            .zip(expected.data())
+            .filter(|(a, b)| a != b)
+            .count(),
+        0
+    );
+}
+#[test]
+fn screen_dimming_matches_vector_fills_at_each_intensity() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    for (i, p) in c.surface.pixels_mut().iter_mut().enumerate() {
+        let k = i as u8;
+        *p = tiny_skia::ColorU8::from_rgba(k, 255 - k, k / 2, 255).premultiply();
+    }
+    for (top, bottom, opacity) in [(0., 37., 185), (593., 640., 185), (0., 640., 135)] {
+        let mut before = c.surface.clone();
+        c.rounded(Rect(0., top, 360., bottom - top), 0., 0x0d203b, opacity);
+        std::mem::swap(&mut c.surface, &mut before);
+        c.dim(top, bottom, opacity);
+        assert_eq!(
+            c.surface
+                .data()
+                .iter()
+                .zip(before.data())
+                .filter(|(a, b)| a != b)
+                .count(),
+            0
+        );
+    }
+}
+
+// Count only the overlay color on the specified track, between the
+// score and pause controls. The projected sleepers span one row.
+fn on_track(frame: &[u8], distance: i32, color: Color) -> usize {
+    let mut n = 0;
+    for x in 420..600 {
+        let center = 1280. * 0.665 + (x as f64 - 360.) * SLOPE - 2. * PITCH * distance as f64;
+        for y in center.round() as usize - 25..=center.round() as usize + 25 {
+            let i = (y * 720 + x) * 4;
+            if frame[i..i + 4] == (0xff000000 | color).to_le_bytes() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn a_warning_shows_on_either_side_as_soon_as_the_rail_is_visible() {
+    let right = 1_797_829_096_568_370_129;
+    let left = 1_797_831_236_405_737_301;
+    let mut renderer = Renderer::default();
+    for (seed, row, score) in [
+        (right, 31, 15),
+        (right, 31, 16),
+        (right, 91, 75),
+        (left, 31, 15),
+        (left, 31, 16),
+    ] {
+        let mut g = Game::new(seed, Default::default());
+        g.started = true;
+        g.score = score;
+        g.y = score as f64;
+        g.course.prepare(score);
+        let lane = g.course.lane(row);
+        assert_eq!(lane.speed < 0., seed == right);
+        g.time = PERIOD * 4 - lane.clock(0) + 105;
+        let frame = renderer.render(&g, PHONE, 720, 1280);
+        let on_rail = |color| on_track(&frame, row - score, color);
+        assert!(on_rail(0xc92244) > 700, "arrows at score {score}");
+        assert!(on_rail(0xff261f) > 100, "lamp at score {score}");
+    }
+}
+
+#[test]
+fn distant_signal_does_not_cover_a_second_approach_from_the_same_side() {
+    // At 10.9s both trains approach from the right. The nearer mast stands
+    // on a narrow verge, almost level with the lower edge of the header.
+    let mut g = Game::new(1, Default::default());
+    g.course.prepare(43);
+    g.score = 43;
+    g.y = 43.;
+    g.started = true;
+    g.time = 10900;
+    let mut renderer = Renderer::default();
+    let frame = renderer.render(&g, PHONE, 720, 1280);
+    let count = |color| {
+        (80..300)
+            .map(|y| {
+                let left = (y * 720 + 420) * 4;
+                pixel_count(&frame[left..left + 300 * 4], color)
+            })
+            .sum::<usize>()
+    };
+    assert!(
+        count(0xc92244) > 3300,
+        "two boards, found {} red pixels",
+        count(0xc92244)
+    );
+    assert!(
+        count(0xff261f) > 430,
+        "two lights, found {} lens pixels",
+        count(0xff261f)
+    );
+}
+
+#[test]
+fn three_left_approaches_remain_distinct_at_the_horizon() {
+    let mut g = Game::new(4, Default::default());
+    g.started = true;
+    g.score = 37;
+    g.y = 37.;
+    g.time = 4324;
+    g.course.prepare(g.score);
+    for row in [46, 49, 53] {
+        let lane = g.course.lane(row);
+        assert!(lane.speed > 0. && lane.clock(g.time) < crate::course::CLEAR);
+    }
+    let frame = Renderer::default().render(&g, PHONE, 720, 1280);
+    // The nearest board stays on the mast. The other two repeat on
+    // their own track, clear of the intervening green-lit approach.
+    let near = (220..300)
+        .map(|row| {
+            let start = (row * 720 + 110) * 4;
+            pixel_count(&frame[start..start + 160 * 4], 0xc92244)
+        })
+        .sum::<usize>();
+    assert!(near > 1300, "only {near} board pixels at the nearest post");
+    for (row, lamp) in [(49, 0xa42e34), (53, 0xff261f)] {
+        assert!(on_track(&frame, row - g.score, 0xc92244) > 700, "row {row}");
+        assert!(on_track(&frame, row - g.score, lamp) > 100, "row {row}");
+    }
+    assert_eq!(on_track(&frame, 51 - g.score, 0xc92244), 0);
+}
+
+#[test]
+fn water_is_visible_around_the_bevels_of_the_first_stone() {
+    // Row 94 of a recorded run. A rectangular shadow used to fill both
+    // exposed corners on the near side of the stone in column zero.
+    let mut g = Game::new(1_797_829_096_568_370_129, Default::default());
+    g.score = 90;
+    g.y = 90.;
+    g.course.prepare(90);
+    g.started = true;
+    g.time = 59039;
+    let frame = Renderer::default().render(&g, PHONE, 720, 1280);
+    let pixel = |x: usize, y: usize| {
+        let p = (y * 720 + x) * 4;
+        u32::from_le_bytes(frame[p..p + 4].try_into().unwrap()) & 0xffffff
+    };
+    assert_eq!(pixel(146, 589), 0xe6edd6, "stone cap");
+    for (x, y, reference) in [
+        (128, 607, pixel(126, 604)), // shaded verge
+        (128, 605, pixel(126, 604)),
+        (190, 623, pixel(199, 619)), // inside the strip
+        (191, 622, pixel(199, 619)),
+    ] {
+        assert_eq!(pixel(x, y), reference, "water at ({x},{y})")
+    }
+    assert_ne!(
+        pixel(191, 615),
+        pixel(199, 619),
+        "cast shadow beside the rim"
+    );
+}
+
+#[test]
+fn subpixel_motion_does_not_leave_a_dark_fringe_on_a_matching_background() {
+    let mut layer = Pixmap::new(12, 12).unwrap();
+    for (i, pixel) in layer
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        // Premultiplied white over white stays white at every coverage.
+        pixel.fill((i * 37 % 256) as u8)
+    }
+    let image = Figure::new(layer);
+    for span in [1., 0.95, 0.825] {
+        let mut screen = Pixmap::new(16, 16).unwrap();
+        screen.data_mut().fill(255);
+        for i in 0..16 {
+            model::stamp(
+                &mut screen,
+                &image,
+                (1. + i as f64 / 16., 1.21),
+                span,
+                SLOPE * (span - 1.),
+            );
+            assert!(
+                screen.data().iter().all(|v| *v == 255),
+                "span {span}, offset {i}/16"
+            );
+        }
+    }
+}
+
+#[test]
+fn vehicle_shadows_finish_crossing_the_verge_before_culling() {
+    use crate::course::Body;
+    let mut renderer = Renderer::default();
+    for len in [1.4, 2.6, 12.] {
+        for direction in [-1., 1.] {
+            let mut c = board(&mut renderer);
+            let mut pixels = vec![];
+            let width = if len == 12. { 3. } else { len };
+            let half = width * 16.75 + 8.;
+            for delta in [0.01, -0.01, -23.99] {
+                let x = 4. + (-half + delta - 180.) / 33.5 - (len - width) * 0.5;
+                c.surface.data_mut().fill(255);
+                c.vehicle(Body { x, len, paint: 1 }, 0., direction);
+                pixels.push(
+                    c.surface
+                        .data()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| p[0] != 255)
+                        .count(),
+                );
+            }
+            let still_visible = pixels[0] > 0 && pixels[1] * 10 >= pixels[0] * 9;
+            assert!(
+                still_visible && pixels[2] == 0,
+                "at the verge: {len} {direction} {pixels:?}"
+            );
+        }
+    }
+}

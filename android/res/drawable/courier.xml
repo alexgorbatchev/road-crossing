@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Coat, pack and scarf -->
+    <path android:fillColor="#17455d" android:pathData="M44,57L72,60L76,84L43,92Z"/>
+    <path android:fillColor="#c44729" android:pathData="M40,62L64,66L68,95L32,90Z"/>
+    <path android:fillColor="#ffecbf" android:pathData="M46,66L55,67L57,90L44,90Z"/>
+    <path android:fillColor="#0894a8" android:pathData="M36,60L69,64L67,74L60,78L36,74Z"/>
+    <path android:fillColor="#32e2d4" android:pathData="M33,60L62,65L60,76L34,72Z"/>
+    <path android:fillColor="#66ffec" android:pathData="M34,70L60,74V76L34,72Z"/>
+    <!-- Outer ears and inner facets -->
+    <path android:fillColor="#472136" android:pathData="M31,49L34,29L39,29L51,48ZM55,46L67,31L72,32L75,56Z"/>
+    <path android:fillColor="#ff7526" android:pathData="M31,48L35,34L39,34L48,46ZM55,49L66,36L70,37L72,53Z"/>
+    <path android:fillColor="#ffb697" android:pathData="M35,46L37,37L44,45ZM61,46L68,39L69,50Z"/>
+    <!-- Head, lit top and shaded side -->
+    <path android:fillColor="#df5124" android:pathData="M30,46L41,39L65,42L75,49L78,65L65,72L30,63Z"/>
+    <path android:fillColor="#ff9e3e" android:pathData="M30,46L41,39L65,42L75,49L66,51Z"/>
+    <path android:fillColor="#ff7526" android:pathData="M30,46L66,51L66,68L30,63Z"/>
+    <path android:fillColor="#fff9e7" android:pathData="M27,55L46,60L67,60L66,71L31,66Z"/>
+    <path android:fillColor="#edc097" android:pathData="M67,60L78,56L78,65L66,71Z"/>
+    <path android:fillColor="#1c152a" android:pathData="M36,52H41V60H36ZM54,54H59V62H54Z"/>
+    <path android:fillColor="#ffffff" android:pathData="M36,52H38V54H36ZM54,54H56V56H54Z"/>
+    <!-- Snout -->
+    <path android:fillColor="#e9b27f" android:pathData="M39,62L56,63L54,69L51,71L40,69Z"/>
+    <path android:fillColor="#ffffff" android:pathData="M39,62L51,64V71L39,69Z"/>
+    <path android:fillColor="#1c152a" android:pathData="M41,60L51,61L50,66L44,66L41,64Z"/>
+</vector>

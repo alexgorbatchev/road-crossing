@@ -1,0 +1,70 @@
+# Building and playtesting Road Crossing
+
+## Build on Linux
+
+Use stable Rust with rustup, Clippy and rustfmt, Bash, just, jq, zip and a JDK. Install Android SDK Platform 34 or newer, Build Tools 35 or newer, Platform Tools and NDK 28. Set `ANDROID_HOME` if the SDK is outside `~/Android/Sdk`. Set `ANDROID_NDK_HOME` to select a specific NDK. The tested build used JDK 21, Platform 36, Build Tools 36.0.0 and NDK 28.2.13676358.
+
+```sh
+just setup
+just check
+just build
+just build x86_64
+```
+
+The two builds produce optimized APKs in `dist/`. They use a local Android debug key. Keep it if you want to install updates over the same game and preserve its saved data.
+
+Choose an isolated emulator or test phone from `adb devices`. Set `SERIAL` to its serial number. On an x86_64 emulator run
+
+```sh
+adb -s "$SERIAL" install -r dist/road-crossing-x86_64.apk
+just run "$SERIAL"
+just capture "$SERIAL" launch
+```
+
+Use `dist/road-crossing-arm64-v8a.apk` on ARM64. The capture recipe needs `agent-snip` and checks the foreground app. It saves native PNGs under `.state/screenshots/`. Keep captures, recordings and signing keys local.
+
+## Reproduce a run
+
+```sh
+adb -s "$SERIAL" logcat -d -s gpui-android | grep 'Run seed=' | tail -1
+```
+
+The launch log gives the course seed and start time in Unix milliseconds. When reproducing a failure in a Rust test, create the game with the same seed and initial best. Advance the simulation by elapsed **foreground** milliseconds between gestures, including the time spent watching the start. Replay taps at release and swipes when they cross 24 dp. Use the pause and resume actions to preserve the countdown. A retry draws another seed from the previous one.
+
+`just test` runs the host suite. Use `just test-affected <base-commit>` for local changes. For coverage, install cargo-llvm-cov and the llvm-tools-preview rustup component, then run `just coverage`. This checks the host library against 90% line and function thresholds. Android input delivery, lifecycle, GPUI presentation, file persistence and AAudio output need the device checks below.
+
+## What to measure
+
+The [recording measurements](measurements.md) calibrate the camera and cadence. The [gameplay rules](../gameplay.md) define world distances, timings and the full playtest checklist.
+
+| Check | Target and reason |
+| --- | --- |
+| Projection | At 720 × 1280 a forward step from the center moves 24 px right and 44.616 px up before camera motion. A slope of 0.266 gives 51 px between rows at a fixed horizontal position. Reduce lateral drift in the distance so both edges of the nine-column strip stay visible. |
+| Character | Use the center of the paws for support and a half-tile square for collisions. The ears, pack and tail extend beyond this footprint. Rotate the head ahead of the body and carry the tail through the turn. Check the silhouette at takeoff, 100 ms and 200 ms. |
+| Movement | A 200 ms arc and 67 ms recovery preserve the eight-frame rhythm at 30 fps. Buffer just one move in the last 100 ms. The 350 ms camera ease continues from the current view when hops overlap it. |
+| Traffic | Check the complete moving rectangles in relative coordinates, including during recovery. A four-tile bumper gap at five tiles/s leaves 700 ms after subtracting the player width. Two hops occupy the lane for 327 ms, leaving a 373 ms window. |
+| Generation | The pattern repeats every 6.5 s. Check candidate launches every 25 ms and certify the entire following 300 ms interval. Include sideways steps and recovery. Every reachable starting tile and arrival time must admit a crossing within eight seconds. After 16 failed candidates the generator adds an open bank. |
+| Difficulty | The banks at rows 15 and 30 lead into the first logs and train track respectively. Check the level banner only once on retreat and return. Normal traffic crosses nine tiles in 4.5 s at level 1 and 2 s from level 6. Speeds cap at row 75. Row 90 advances to level 7 without accelerating existing traffic. |
+| Signals | The first bell leads entry by 1.5 s. The second follows 500 ms later. The rails lose their glow 250 ms before entry. The light and direction stay on until the tail clears 1.75 s after entry. Warnings sound from two rows behind the highest safe landing through seven ahead. For a distant mast hidden by the score or screen edge, a light and arrow follow the slope of that track. Check that the arrow stays clear of adjacent tracks. |
+
+## Inspect the Android build
+
+1. Capture the launch, first hop, a road, a log ride, a train warning and the next level. Check all corners, the score, a stationary hold, extra fingers, cancellation and a swipe across pause. Try the 150 ms and 180 ms follow-up taps in the gameplay checklist.
+2. At native size check beveled edges and the contact points of paws, tires, tree trunks and stones. The darker verges mark the limits of play. Watch for shadows crossing a foreground roof, filling open water around a stone or separating from their objects during camera motion. Repeat at short and tall portrait aspect ratios.
+3. Pause halfway through a train warning. Capture the same view twice several seconds apart, ignoring changes in Android's clock. Resume through 3, 2, 1. Check the remaining warning time and test leaving the app during a hop, a countdown and an impact.
+4. Capture a splash, traffic impact and train impact. Check the result after 500 ms. Retry with a fresh touch. Tie a saved best, then start a new process and verify the record. Cancel and confirm a restart separately.
+5. Play once muted, then relaunch. Check the sound setting, score and visible arrows. Restore sound and change Android's media volume. Record the device audio together with video for the timing checks.
+
+## Listen to the cues
+
+Render nine seconds of the production stereo mixer without a device. This example needs FFmpeg.
+
+```sh
+mkdir -p .state
+cargo run --locked --release --example listen | \
+  ffmpeg -f f32le -ar 48000 -ac 2 -i - .state/listen.wav
+```
+
+The sample starts with a bump. Listen for takeoff, the record chime, wood, stone and grass landings, passing traffic, water, the drift tick and the double bell. A train passes before the three distinct impacts.
+
+Compare the recording's first hop and warning onsets against the visible events using the audio and video timestamps. Check the quieter landing sounds under the engine and the bell over simultaneous hops. Inspect both channels for clipping. Pause and mute should leave silence, with no backlog of sounds after the countdown. The Android stream starts with two bursts of buffering and grows by one burst on an underrun. A one-burst test produced underruns on the emulator. Digital capture measures the mixed stream. Speaker latency and acoustic balance require a physical device.

@@ -1,0 +1,352 @@
+use super::*;
+use crate::{
+    course::Kind,
+    game::{Cause, Direction, Mode},
+};
+
+impl Canvas<'_> {
+    fn impact(&mut self, (u, v): Point, cause: Cause, t: f64) {
+        if t >= 1. {
+            return;
+        }
+        let water = matches!(cause, Cause::Water | Cause::Drift);
+        let fade = ((1. - t) * 1.7).min(1.);
+        if water {
+            // Flatten the wave fronts into the same plane as the river.
+            for delay in [0., 0.16] {
+                let a = t - delay;
+                if a < 0. {
+                    continue;
+                }
+                let ring = |angle: f64, r: f64| {
+                    let dx = r * angle.cos();
+                    (u + dx, v + SLOPE * dx + 0.34 * r * angle.sin())
+                };
+                let front = 5. + 27. * a.sqrt();
+                let rear = front - 2.6 * (1. - a);
+                for j in 0..36 {
+                    let l = j as f64 * std::f64::consts::TAU / 36.;
+                    let r = l + std::f64::consts::TAU / 36.;
+                    self.polygon(
+                        &[ring(l, rear), ring(l, front), ring(r, front), ring(r, rear)],
+                        0xdaffff,
+                        (228. * fade) as u8,
+                    );
+                }
+            }
+        }
+        for i in 0..19 {
+            let theta = i as f64 * 2.40;
+            let velocity = 14. + (i * 7 % 29) as f64;
+            let duration = 0.71 + (i * 3 % 11) as f64 * 0.029;
+            let a = t / duration;
+            if a >= 1. {
+                continue;
+            }
+            let r = 2. + velocity * a;
+            let arc = a * (1. - a);
+            let x = u + theta.cos() * r;
+            let y = v + theta.sin() * r * 0.47;
+            let size = (1. - a).sqrt() * (3. + (i % 3) as f64);
+            match cause {
+                Cause::Train => {
+                    let puff = (1. - a) * 5. + 23. * arc;
+                    let y = y - 15. * a - 32. * arc;
+                    let alpha = ((1. - a).sqrt() * 228.) as u8;
+                    self.circle(x, y, puff, 0xbf7d59, alpha);
+                    self.circle(
+                        x - 1.,
+                        y - 2.,
+                        puff,
+                        [0xe2b18a, 0xffdeb1, CREAM][i % 3],
+                        alpha,
+                    );
+                }
+                Cause::Water | Cause::Drift => {
+                    let y = y - (83. + velocity) * arc;
+                    self.circle(x, y, size, [0x84e8fb, 0x2cb9e2, 0xc2fbff][i % 3], 238);
+                    self.circle(x - size * 0.26, y - size * 0.37, size * 0.43, 0xf6ffff, 242);
+                }
+                Cause::Traffic => {
+                    let y = y - (41. + velocity) * arc;
+                    let point = |angle: f64, length: f64| {
+                        let d = theta + angle + 5. * a;
+                        (x + d.cos() * size * length, y + d.sin() * size * length)
+                    };
+                    let q = std::f64::consts::FRAC_PI_2;
+                    self.polygon(
+                        &[
+                            point(0., 1.3),
+                            point(q, 0.56),
+                            point(q * 2., 1.3),
+                            point(q * 3., 0.56),
+                        ],
+                        [CREAM, GOLD, RED][i % 3],
+                        255,
+                    );
+                }
+            }
+        }
+    }
+    pub(super) fn fox(&mut self, g: &Game) {
+        let (x, y) = (g.x, g.y);
+        let deck = |row: f64| match g.course.lane(row as i32).kind {
+            Kind::Logs => 0.25,
+            Kind::Stones => 0.21,
+            _ => 0.,
+        };
+        // Project the feet continuously over supports of different heights.
+        let floor = deck(y.floor()) + (deck(y.ceil()) - deck(y.floor())) * y.fract();
+        let mut scale = 1. - 0.13 * g.squash();
+        let mut height = g.height() + floor;
+        if let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode {
+            let left = if let Mode::Impact(_, t) = g.mode {
+                t
+            } else {
+                0
+            };
+            let t = 1. - left as f64 / 500.;
+            self.impact(self.project(x, y, 0.), cause, t);
+            if cause != Cause::Traffic {
+                return;
+            }
+            scale = (1. - t * 6.).max(0.15);
+            height = 0.;
+        }
+        let (u, v) = self.project(x, y, floor);
+        // The soft patch under the feet remains at the landing point.
+        // The projected ears, pack and tail move independently of it.
+        let patch = tiny_skia::Rect::from_xywh(u as f32 - 10., v as f32 - 5., 20., 11.).unwrap();
+        self.fill(
+            &PathBuilder::from_oval(patch).unwrap(),
+            0x16223f,
+            (102. - 130. * g.height()) as u8,
+        );
+        let (mut u, v) = self.project(x, y, height);
+        if g.bump_until > g.time {
+            u += ((g.bump_until - g.time) as f64 / 14.).sin() * 2.
+        }
+        let mut m = Model::new(self, (u, v), y, Rect(-37., -53., 74., 77.), 4);
+        m.compress(scale);
+        m.cast(g.height());
+        draw_courier(&mut m, g);
+        m.draw(self);
+    }
+}
+
+// Turn about the feet while travelling. The head leads the pack and
+// the tail trails it, including the first half-turn away from the camera.
+fn turn(g: &Game, t: f64) -> (f64, f64, f64) {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let yaw = |heading| match heading {
+        None => 0.09,
+        Some(Direction::Up) => PI,
+        Some(Direction::Right) => FRAC_PI_2,
+        Some(Direction::Down) => 0.,
+        Some(Direction::Left) => -FRAC_PI_2,
+    };
+    let idle = 0.145 * (t * 1.6).sin();
+    let target = yaw(g.started.then_some(g.facing));
+    let Some((heading, elapsed)) = g.takeoff() else {
+        return (target, if g.started { 0. } else { idle }, 0.);
+    };
+    let start = yaw(heading);
+    let arc = (target - start + PI).rem_euclid(TAU) - PI;
+    let duration = 76. + 54. * arc.abs() / PI;
+    let ease = |time: f64| {
+        let u = (elapsed as f64 / time).min(1.);
+        u * u * (3. - 2. * u)
+    };
+    let body = ease(duration);
+    let head = ease(duration * 0.85);
+    let tail = ease(duration * 1.19);
+    let look = if heading.is_none() {
+        idle * (1. - head)
+    } else {
+        0.
+    };
+    (
+        start + arc * body,
+        arc * (head - body) + look,
+        arc * (tail - body),
+    )
+}
+
+fn draw_courier(m: &mut Model, g: &Game) {
+    const FUR: Color = 0xff7526;
+    const LIGHT: Color = 0xff983c;
+    const RUST: Color = 0xc44729;
+    const PAW: Color = 0x472136;
+    const BLACK: Color = 0x1c152a;
+    const SCARF: Color = 0x32e2d4;
+    const PACK: Color = 0x147d98;
+    let t = g.time as f64 * 0.001;
+    let lift = 2. * g.height();
+    let breath = (t * 3.9).sin();
+    let (angle, look, trail) = turn(g, t);
+    let hips = Pose::new().yaw(angle);
+    let body = hips.at(0., 0., 0.19).tilt(0.21 * lift);
+    let spine = body.at(0., 0., 0.135 + 0.012 * breath);
+    // Tucked legs and opposite arm swing keep the paws clear of the pack.
+    for side in [-1., 1.] {
+        let leg = hips.at(side * 0.104, 0., 0.18).tilt(side * lift * 0.83);
+        m.solid(leg.at(0., 0., -0.045), (0.137, 0.15, 0.17), 0.025, RUST);
+        m.solid(leg.at(0., -0.042, -0.115), (0.158, 0.22, 0.132), 0.035, PAW);
+        let arm = spine
+            .at(side * 0.19, 0., 0.063)
+            .tilt(-side * lift * 0.87 - 0.24)
+            .roll(-side * (0.15 + 0.45 * lift));
+        m.solid(arm.at(0., 0., -0.057), (0.102, 0.14, 0.176), 0.025, FUR);
+        m.solid(arm.at(0., 0., -0.143), (0.109, 0.14, 0.088), 0.022, PAW);
+    }
+    m.taper(spine, (0.36, 0.31, 0.32), (0.3, 0.28), 0.043, RUST);
+    m.solid(spine.at(0., -0.146, 0.), (0.224, 0.054, 0.25), 0.02, CREAM);
+
+    // Three tapered sections share a pivot. The light tip moves independently.
+    let wag = (t * 4.4).sin();
+    let tail = hips
+        .at(0.048, 0.09, 0.18)
+        .yaw(-0.86 + 0.3 * wag + trail)
+        .tilt(-1.42 + lift * 0.35);
+    m.taper(
+        tail.at(0., 0., 0.126),
+        (0.119, 0.118, 0.26),
+        (0.19, 0.2),
+        0.04,
+        RUST,
+    );
+    let tuft = tail.at(0., 0., 0.203).tilt(0.62 + 0.18 * wag);
+    m.taper(
+        tuft.at(0., 0., 0.115),
+        (0.184, 0.19, 0.275),
+        (0.218, 0.201),
+        0.049,
+        FUR,
+    );
+    m.taper(
+        tuft.at(0., 0., 0.315).tilt(0.18),
+        (0.221, 0.20, 0.172),
+        (0.105, 0.11),
+        0.034,
+        CREAM,
+    );
+
+    m.solid(
+        spine.at(0., 0.181, 0.008),
+        (0.301, 0.16, 0.297),
+        0.04,
+        0x17455d,
+    );
+    m.solid(
+        spine.at(0., 0.212, 0.032),
+        (0.276, 0.148, 0.227),
+        0.024,
+        PACK,
+    );
+    m.solid(
+        spine.at(0., 0.237, 0.093),
+        (0.299, 0.14, 0.102),
+        0.017,
+        SCARF,
+    );
+    m.solid(
+        spine.at(0., 0.313, 0.047),
+        (0.073, 0.021, 0.075),
+        0.01,
+        GOLD,
+    );
+    let collar = spine.at(0., 0., 0.129);
+    m.solid(collar, (0.46, 0.396, 0.112), 0.035, SCARF);
+    m.solid(
+        collar
+            .at(-0.2, 0.05, 0.)
+            .roll(0.53 + 0.46 * lift)
+            .at(0., 0., -0.09),
+        (0.112, 0.113, 0.238),
+        0.017,
+        0x19b9c1,
+    );
+
+    let head = collar
+        .at(0., -0.035, 0.232)
+        .yaw(look)
+        .tilt(-0.24 + 0.19 * lift);
+    m.taper(head, (0.614, 0.479, 0.376), (0.557, 0.445), 0.069, FUR);
+    m.solid(
+        head.at(0., -0.054, -0.113),
+        (0.657, 0.399, 0.15),
+        0.049,
+        CREAM,
+    );
+    for side in [-1., 1.] {
+        let turn = if (g.time + 120 * (side > 0.) as u64) % 3900 < 180 {
+            0.22
+        } else {
+            0.
+        };
+        let ear = head
+            .at(side * 0.19, 0.088, 0.127)
+            .roll(side * (0.15 + turn));
+        m.taper(
+            ear.at(0., 0., 0.105),
+            (0.212, 0.153, 0.232),
+            (0.087, 0.086),
+            0.022,
+            PAW,
+        );
+        m.taper(
+            ear.at(0., -0.038, 0.081),
+            (0.193, 0.14, 0.177),
+            (0.069, 0.078),
+            0.02,
+            FUR,
+        );
+        m.taper(
+            ear.at(0., -0.085, 0.083),
+            (0.127, 0.066, 0.133),
+            (0.05, 0.027),
+            0.011,
+            0xffae89,
+        );
+        m.solid(
+            head.at(side * 0.24, -0.178, -0.049).roll(-side * 0.18),
+            (0.201, 0.14, 0.107),
+            0.03,
+            CREAM,
+        );
+        let eye = head.at(side * 0.151, -0.236, 0.016);
+        let closed = g.time % 2980 > 2875 && lift == 0.;
+        m.solid(
+            eye,
+            (0.088, 0.042, if closed { 0.017 } else { 0.112 }),
+            0.017,
+            BLACK,
+        );
+        if !closed {
+            m.solid(
+                eye.at(-0.012, -0.024, 0.023),
+                (0.032, 0.01, 0.037),
+                0.004,
+                0xffffff,
+            );
+        }
+        m.solid(
+            head.at(side * 0.15, -0.213, 0.105).roll(0.16 * side),
+            (0.094, 0.049, 0.026),
+            0.01,
+            LIGHT,
+        );
+    }
+    m.solid(
+        head.at(0., -0.264, -0.082),
+        (0.232, 0.17, 0.148),
+        0.049,
+        CREAM,
+    );
+    m.solid(
+        head.at(0., -0.332, -0.028),
+        (0.115, 0.092, 0.077),
+        0.023,
+        BLACK,
+    );
+}

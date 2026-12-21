@@ -2925,8 +2925,16 @@ name = "road-crossing"
 version = "0.1.0"
 dependencies = [
  "android-activity",
+ "async-channel",
+ "bytemuck",
+ "euclid",
  "gpui-pre",
  "gpui-pre-mobile",
+ "image",
+ "log",
+ "ndk",
+ "tiny-skia",
+ "ttf-parser",
 ]
 
 [[package]]

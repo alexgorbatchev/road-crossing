@@ -1,0 +1,159 @@
+use super::*;
+use crate::game::{Cause, Direction::*};
+
+fn session() -> Session {
+    let mut s = Session::new(Game::new(1234, Default::default()));
+    s.layout.w = 400.;
+    s.layout.h = 720.;
+    s.handle(Event::Insets(30., 45.));
+    s
+}
+
+fn point(s: &mut Session, phase: i32, x: f64, y: f64, time: u64) {
+    s.handle(Event::Touch { phase, x, y, time })
+}
+
+fn tap(s: &mut Session, x: f64, y: f64) {
+    point(s, 0, x, y, 0);
+    point(s, 1, x, y, 150);
+}
+
+#[test]
+fn whole_surface_including_score_is_live_except_for_the_pause_rect() {
+    let mut s = session();
+    let Rect(x, y, w, h) = s.layout.pause();
+    assert_eq!((x, y, w, h), (340., 42., 48., 48.));
+    for (x, y) in [(4., 31.), (395., 31.), (5., 670.), (395., 670.), (48., 62.)] {
+        tap(&mut s, x, y);
+        s.advance(200);
+        assert_eq!((s.game.score, s.game.y), (1, 1.));
+        s.game.retry();
+    }
+    tap(&mut s, x + 1., y + 1.);
+    assert_eq!(s.game.mode, Mode::Pause);
+    assert!(!s.animate());
+    tap(&mut s, 200., 360.);
+    assert!(s.can_leave() && s.animate());
+}
+
+#[test]
+fn swipe_commits_at_threshold_only_once_and_keeps_its_origin() {
+    let mut s = session();
+    point(&mut s, 0, 316., 60., 0);
+    point(&mut s, 2, 339.99, 60., 500);
+    assert!(!s.game.started);
+    point(&mut s, 2, 340., 60., 510);
+    assert_eq!(s.game.facing, Right);
+    s.advance(180);
+    point(&mut s, 2, 360., 60., 690);
+    point(&mut s, 1, 360., 60., 700);
+    s.advance(1000);
+    assert_eq!((s.game.mode, s.game.y, s.game.x), (Mode::Play, 0., 5.));
+    point(&mut s, 0, 350., 60., 0);
+    point(&mut s, 1, 230., 60., 70);
+    s.advance(500);
+    assert_eq!((s.game.mode, s.game.x), (Mode::Play, 5.));
+}
+
+#[test]
+fn tap_duration_cancel_and_equal_axis_swipes() {
+    let mut s = session();
+    point(&mut s, 0, 50., 150., 0);
+    point(&mut s, 3, 50., 150., 100);
+    point(&mut s, 1, 50., 150., 120);
+    point(&mut s, 0, 50., 150., 0);
+    point(&mut s, 1, 50., 150., 251);
+    assert!(!s.game.started);
+    point(&mut s, 0, 50., 150., 0);
+    point(&mut s, 1, 73., 150., 250);
+    s.advance(267);
+    for (dx, dy, dir) in [(18., -18., Up), (-19., 19., Down), (-26., 13., Left)] {
+        point(&mut s, 0, 100., 200., 0);
+        point(&mut s, 2, 100. + dx, 200. + dy, 80);
+        point(&mut s, 3, 0., 0., 100);
+        s.advance(267);
+        assert_eq!(s.game.facing, dir);
+    }
+    assert_eq!((s.game.x, s.game.y, s.game.score), (3., 1., 2));
+}
+
+#[test]
+fn interruption_discards_input_and_elapsed_time_including_countdown() {
+    let mut s = session();
+    tap(&mut s, 220., 430.);
+    s.advance(100);
+    point(&mut s, 0, 350., 300., 100);
+    s.handle(Event::Focus(false));
+    s.advance(60000);
+    tap(&mut s, 200., 360.);
+    s.handle(Event::Focus(true));
+    point(&mut s, 1, 350., 300., 150);
+    assert_eq!(
+        (s.game.time, s.game.y, s.game.mode),
+        (100, 0.5, Mode::Pause)
+    );
+    s.handle(Event::Back);
+    s.advance(1500);
+    s.handle(Event::Focus(false));
+    s.handle(Event::Focus(true));
+    assert_eq!(s.game.mode, Mode::Pause);
+    tap(&mut s, 200., 360.);
+    s.advance(2900);
+    point(&mut s, 0, 100., 100., 0);
+    s.advance(150);
+    point(&mut s, 1, 100., 100., 150);
+    s.advance(300);
+    assert_eq!((s.game.score, s.game.time), (1, 450));
+}
+
+#[test]
+fn pause_sound_confirmation_and_fresh_retry() {
+    let mut s = session();
+    tap(&mut s, 150., 300.);
+    s.advance(300);
+    s.handle(Event::Back);
+    tap(&mut s, 200., 420.);
+    assert!(s.game.settings.muted);
+    tap(&mut s, 200., 480.);
+    assert_eq!(s.game.mode, Mode::Confirm);
+    tap(&mut s, 200., 420.);
+    assert_eq!((s.game.mode, s.game.score), (Mode::Pause, 1));
+    tap(&mut s, 200., 480.);
+    s.handle(Event::Back);
+    assert_eq!(s.game.mode, Mode::Pause);
+    tap(&mut s, 200., 480.);
+    tap(&mut s, 200., 480.);
+    assert_eq!((s.game.mode, s.game.score), (Mode::Play, 0));
+    assert!(s.game.settings.muted);
+    s.game.mode = Mode::Impact(Cause::Water, 500);
+    point(&mut s, 0, 200., 480., 300);
+    s.advance(500);
+    point(&mut s, 1, 200., 480., 550);
+    s.handle(Event::Focus(false));
+    s.handle(Event::Focus(true));
+    assert_eq!(s.game.mode, Mode::Result(Cause::Water));
+    assert!(s.can_leave());
+    tap(&mut s, 200., 480.);
+    assert_eq!((s.game.mode, s.game.settings.best), (Mode::Play, 1));
+}
+
+#[test]
+fn losing_focus_mid_impact_preserves_the_loss_without_replaying_it() {
+    use crate::sound::Cue;
+    let mut s = session();
+    tap(&mut s, 150., 300.);
+    s.advance(300);
+    s.game.mode = Mode::Impact(Cause::Traffic, 315);
+    s.game.cues = vec![Cue::Loss(Cause::Traffic)];
+    s.handle(Event::Focus(false));
+    s.advance(20000);
+    assert!(!s.animate());
+    s.handle(Event::Focus(true));
+    assert_eq!(s.game.mode, Mode::Impact(Cause::Traffic, 315));
+    assert!(s.game.cues.is_empty());
+    tap(&mut s, 200., 480.);
+    s.advance(315);
+    assert_eq!(s.game.mode, Mode::Result(Cause::Traffic));
+    assert_eq!(s.game.settings.best, 1);
+    assert!(s.game.cues.is_empty());
+}

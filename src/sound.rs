@@ -1,0 +1,335 @@
+use crate::game::Cause;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cue {
+    Hop,
+    Bump,
+    Step,
+    Wood,
+    Click,
+    Best,
+    Tick,
+    Bell,
+    Loss(Cause),
+}
+
+use crate::{
+    course::{CLEAR, Kind, WARNING},
+    game::{Game, Mode},
+};
+use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU32, Ordering};
+pub const RATE: usize = 48000;
+use Cue::*;
+const CUES: [Cue; 11] = [
+    Hop,
+    Bump,
+    Step,
+    Wood,
+    Click,
+    Best,
+    Tick,
+    Bell,
+    Loss(Cause::Traffic),
+    Loss(Cause::Water),
+    Loss(Cause::Train),
+];
+
+impl Cue {
+    fn index(self) -> usize {
+        match self {
+            Hop => 0,
+            Bump => 1,
+            Step => 2,
+            Wood => 3,
+            Click => 4,
+            Best => 5,
+            Tick => 6,
+            Bell => 7,
+            Loss(Cause::Traffic) => 8,
+            Loss(Cause::Water | Cause::Drift) => 9,
+            Loss(Cause::Train) => 10,
+        }
+    }
+    pub fn mask(self) -> u32 {
+        1 << self.index()
+    }
+}
+fn sine(cycles: f32) -> f32 {
+    (cycles * TAU).sin()
+}
+fn noise(state: &mut u32) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state as f32 / (u32::MAX as f32 / 2.) - 1.
+}
+fn pluck(t: f32, hz: f32, decay: f32) -> f32 {
+    if t < 0. {
+        return 0.;
+    }
+    (t * 600.).min(1.) * (-t * decay).exp() * (sine(t * hz) + 0.25 * sine(t * hz * 2.01))
+}
+// Build samples outside the realtime callback. All partials, envelopes and
+// noise colours are generated here, without samples from outside the game.
+fn synth(cue: Cue) -> Vec<f32> {
+    let length = [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()] * RATE / 1000;
+    let mut seed = 0xc0ffeec5;
+    let mut low = 0.;
+    let mut bass = 0.;
+    (0..length)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let white = noise(&mut seed);
+            low += 0.21 * (white - low);
+            bass += 0.032 * (low - bass);
+            let value = match cue {
+                Hop => {
+                    let phase = 392. * t + 1390. * t * t;
+                    0.26 * (sine(phase) + 0.22 * sine(phase * 2.) + 0.07 * sine(phase * 3.))
+                        * (-18. * t).exp()
+                }
+                Bump => 0.14 * pluck(t, 127., 44.) + 0.05 * low * (-80. * t).exp(),
+                Step => {
+                    (0.19 * low + 0.08 * sine(182. * t)) * (-62. * t).exp()
+                        + 0.04 * pluck(t - 0.009, 312., 86.)
+                }
+                Wood => {
+                    0.22 * pluck(t, 296., 31.)
+                        + 0.095 * pluck(t, 747., 55.)
+                        + low * 0.15 * (-85. * t).exp()
+                }
+                Click => {
+                    0.14 * pluck(t, 1318., 60.)
+                        + 0.08 * pluck(t, 2380., 94.)
+                        + 0.12 * white * (-155. * t).exp()
+                }
+                Best => {
+                    0.14 * (pluck(t, 784., 13.)
+                        + pluck(t - 0.07, 987.77, 13.)
+                        + pluck(t - 0.14, 1318.51, 10.))
+                }
+                Tick => 0.26 * pluck(t, 1568., 44.) + 0.21 * pluck(t - 0.064, 1174., 51.),
+                Bell => {
+                    0.26 * pluck(t, 882., 6.8)
+                        + 0.14 * pluck(t, 1315., 8.2)
+                        + 0.11 * pluck(t, 2242., 13.)
+                        + 0.09 * pluck(t, 3504., 35.)
+                }
+                Loss(Cause::Traffic) => {
+                    let hit = sine(68. * t + 2.1 * (1. - (-53. * t).exp()));
+                    (0.52 * hit + 0.40 * low) * (-16. * t).exp()
+                        + 0.17 * pluck(t - 0.052, 144., 22.)
+                }
+                Loss(Cause::Water | Cause::Drift) => {
+                    let mut foam = (low * 0.72 + bass * 1.4 + white * 0.085) * (-8. * t).exp();
+                    for (delay, pitch) in [
+                        (0., 180.),
+                        (0.041, 340.),
+                        (0.099, 463.),
+                        (0.151, 288.),
+                        (0.237, 588.),
+                        (0.302, 655.),
+                    ] {
+                        let d = t - delay;
+                        if d >= 0. {
+                            foam += 0.18 * sine(d * pitch + 1400. * d * d) * (-29. * d).exp()
+                        }
+                    }
+                    foam
+                }
+                Loss(Cause::Train) => {
+                    0.27 * pluck(t, 90., 7.)
+                        + 0.21 * pluck(t, 402., 10.)
+                        + 0.16 * pluck(t, 719., 17.)
+                        + 0.49 * (low + 0.36 * white) * (-11. * t).exp()
+                        + 0.18 * pluck(t - 0.09, 137., 15.)
+                }
+            };
+            value * (i as f32 / 32.).min(1.) * ((length - i) as f32 / 540.).min(1.)
+        })
+        .collect()
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Bed {
+    pub left: f32,
+    pub right: f32,
+    pub rail: f32,
+    pub water: f32,
+}
+impl Bed {
+    pub fn at(game: &Game) -> Self {
+        let mut bed = Self::default();
+        if game.mode != Mode::Play {
+            return bed;
+        }
+        let mut nearest = 10.;
+        for row in game.warning_rows() {
+            let lane = game.course.lane(row);
+            if lane.kind == Kind::Track && (WARNING..CLEAR).contains(&lane.clock(game.time)) {
+                let dy = (game.y - row as f64).abs();
+                bed.rail = bed.rail.max((1. - 0.095 * dy) as f32)
+            }
+        }
+        for row in (game.y as i32 - 3).max(0)..=game.y as i32 + 4 {
+            let lane = game.course.lane(row);
+            let dy = (game.y - row as f64).abs();
+            match lane.kind {
+                Kind::Logs | Kind::Stones => bed.water = bed.water.max((1. - 0.32 * dy) as f32),
+                Kind::Road if dy <= 2. => lane.visit(game.time, -2., 10., |b| {
+                    let d = dy + 0.32 * (game.x - b.x).abs();
+                    if d < nearest {
+                        nearest = d;
+                        let gain = ((1. - dy * 0.44) / (1. + 0.35 * d)) as f32;
+                        let pan = ((b.x + 1.) * 0.1).clamp(0., 1.) as f32;
+                        bed.left = gain * (1. - pan).sqrt();
+                        bed.right = gain * pan.sqrt()
+                    }
+                }),
+                _ => {}
+            }
+        }
+        bed
+    }
+    fn packed(self) -> u32 {
+        u32::from_ne_bytes(
+            [self.left, self.right, self.rail, self.water].map(|x| (255. * x).round() as u8),
+        )
+    }
+    fn unpack(n: u32) -> Self {
+        let [left, right, rail, water] = n.to_ne_bytes().map(|v| v as f32 / 255.);
+        Self {
+            left,
+            right,
+            rail,
+            water,
+        }
+    }
+}
+
+const SILENCE: u32 = 1 << 31;
+const RESET: u32 = 1 << 30;
+#[derive(Default)]
+pub struct Bus {
+    commands: AtomicU32,
+    bed: AtomicU32,
+}
+impl Bus {
+    pub fn silence(&self) {
+        self.commands.store(SILENCE | RESET, Ordering::Release)
+    }
+    pub fn publish(&self, g: &Game) {
+        if g.settings.muted || !matches!(g.mode, Mode::Play | Mode::Impact(..)) {
+            self.silence();
+            return;
+        }
+        self.bed.store(Bed::at(g).packed(), Ordering::Relaxed);
+        let bits = g.cues.iter().fold(0, |bits, c| bits | c.mask());
+        self.commands
+            .try_update(Ordering::Release, Ordering::Relaxed, |old| {
+                Some((old & !SILENCE) | bits)
+            })
+            .ok();
+    }
+    pub fn read(&self, m: &mut Mixer, out: &mut [f32]) {
+        let bits = self.commands.fetch_and(SILENCE, Ordering::Acquire);
+        if bits & RESET != 0 {
+            m.reset()
+        }
+        if bits & SILENCE != 0 {
+            out.fill(0.);
+            return;
+        }
+        m.render(bits, Bed::unpack(self.bed.load(Ordering::Relaxed)), out)
+    }
+}
+
+pub struct Mixer {
+    sounds: [Vec<f32>; CUES.len()],
+    cursors: [usize; CUES.len()],
+    bed: Bed,
+    noise: u32,
+    slow: f32,
+    fast: f32,
+    n: usize,
+    duck: f32,
+}
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            sounds: CUES.map(synth),
+            cursors: [usize::MAX; CUES.len()],
+            bed: Bed::default(),
+            noise: 17483,
+            slow: 0.,
+            fast: 0.,
+            n: 0,
+            duck: 1.,
+        }
+    }
+}
+impl Mixer {
+    fn reset(&mut self) {
+        self.cursors.fill(usize::MAX);
+        self.bed = Bed::default();
+        self.duck = 1.
+    }
+    pub fn render(&mut self, bits: u32, target: Bed, out: &mut [f32]) {
+        let loss = bits & 0x700 != 0;
+        if loss {
+            self.reset()
+        }
+        for (i, pos) in self.cursors.iter_mut().enumerate() {
+            if bits & (1 << i) != 0 && (!loss || i >= 8) {
+                *pos = 0
+            }
+        }
+        for frame in out.as_chunks_mut::<2>().0 {
+            let mut high = 0.;
+            let mut low = 0.;
+            let mut priority = false;
+            for (i, (snd, pos)) in self.sounds.iter().zip(&mut self.cursors).enumerate() {
+                if let Some(&s) = snd.get(*pos) {
+                    if i >= 6 {
+                        high += s;
+                        priority |= *pos < RATE / 5
+                    } else {
+                        low += s
+                    }
+                    *pos += 1;
+                }
+            }
+            self.duck += if priority {
+                (0.27 - self.duck) * 0.02
+            } else {
+                (1. - self.duck) * 0.0005
+            };
+            let ease = |a: &mut f32, b: f32| *a += (b - *a) * 0.0018;
+            ease(&mut self.bed.left, target.left);
+            ease(&mut self.bed.right, target.right);
+            ease(&mut self.bed.rail, target.rail);
+            ease(&mut self.bed.water, target.water);
+            let t = self.n as f32 / RATE as f32;
+            self.n = (self.n + 1) % RATE;
+            let white = noise(&mut self.noise);
+            self.slow += 0.017 * (white - self.slow);
+            self.fast += 0.23 * (white - self.fast);
+            let motor = 0.085 * sine(87. * t + 0.35 * sine(4. * t))
+                + 0.042 * sine(174. * t)
+                + 0.09 * self.slow;
+            let track = self.bed.rail
+                * (0.13 * sine(61. * t)
+                    + 0.42 * self.slow
+                    + 0.14 * self.fast * (0.6 + 0.4 * sine(14. * t)));
+            let stream =
+                self.bed.water * (0.05 * self.fast + 0.09 * self.slow) * (0.9 + 0.1 * sine(3. * t));
+            for (out, gain) in frame.iter_mut().zip([self.bed.left, self.bed.right]) {
+                let mix = high + self.duck * (low + motor * gain + stream + track);
+                *out = mix / (1. + 0.5 * mix.abs())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

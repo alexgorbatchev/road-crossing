@@ -1,6 +1,6 @@
 # Road Crossing gameplay
 
-**Single-player Android design.** The current build opens an empty window. These rules describe the intended game. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. Controls, hitboxes, level progression, scoring and sounds are design decisions for playtesting.
+**Single-player Android game.** Guide a fox courier across a changing course. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. The [build and playtest guide](docs/playtest.md) explains how to check the chosen controls, hitboxes, level progression and sounds.
 
 ## The objective
 
