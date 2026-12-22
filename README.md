@@ -8,6 +8,30 @@
   <a href="docs/screenshots/train.png"><img src="docs/screenshots/train.png" width="32%" alt="The fox waits at a red signal as a train approaches from the right in level 3"></a>
 </p>
 
+Road Crossing is “heavily inspired” by [Crossy Road](https://www.gamedeveloper.com/business/video-deconstructing-the-successful-design-of-i-crossy-road-i-), which in turn was “heavily inspired” by [Konami’s 1981 arcade game *Frogger*](https://www.konami.com/crossmedia/us/en/products/frogger/), whose [extended family](https://www.mobygames.com/group/7784/frogger-variants/) includes *Ribbit*, *Ribit*, *Croak!*, *Croaker*, *Croaka-Crawla*, *Froggy*, *Froggie*, *Road Frog*, *Road Toad*, *Toad Road*, *Green Cross Toad* and, inevitably, *Why Did the Chicken Cross the Road*.
+
+<details>
+<summary>How many times can you get one frog across a road?</summary>
+
+One branch of the family tree goes from *Frogger* to *Hopper* to [*Frogger Jr.*](https://www.mobygames.com/game/59077/frogger-jr/), an unofficial port of a clone. Another goes from *Frogger* to *Crossy Road* and [back to the ZX Spectrum as *CroZXy Road*](https://www.mobygames.com/game/77121/crozxy-road/).
+
+**[Sequels, remakes and spin-offs](https://en.wikipedia.org/wiki/Frogger_(series))**
+
+- **Arcade and home consoles** — *Frogger II: ThreeeDeep!*, *Frogger* (1997), *Frogger 2: Swampy's Revenge*, *Frogger: The Great Quest*, *Frogger Beyond*, *Frogger's Adventures: The Rescue*, *Frogger: Ancient Shadow*, *Frogger 2* (2008), *Frogger Returns* and *Frogger: Hyper Arcade Edition*.
+- **Handhelds** — *Frogger's Adventures: Temple of the Frog*, *Frogger's Adventures 2: The Lost Wand*, *Frogger's Journey: The Forgotten Relic*, *Frogger: Helmet Chaos*, *My Frogger Toy Trials* and *Frogger 3D*.
+- **Phones and other detours** — *Frogger Puzzle*, *Frogger Evolution*, *Frogger Launch*, *Frogger Hop Trivia*, *Frogger Beats 'n' Bounces*, *Frogger Inferno*, *Frogger Decades*, *Frogger Pinball*, *Frogger's Crackout*, *Frogger in Toy Town* and *Frogger and the Rumbling Ruins*.
+
+**[Clones](https://en.wikipedia.org/wiki/Frogger#Clones) and [variations on the crossing](https://www.uvlist.net/groups/games-list/froggerlike)**
+
+Some borrow the whole road and river. Others borrow a single crossing, like the ice floes in [*Frostbite*](https://en.wikipedia.org/wiki/Frostbite_(video_game)).
+
+- **More frogs** — *A Froggy Day in London Town*, *Amstrad Frogger*, *Colour Frog*, *Frgr*, *Frog*, *Frog 5*, *Frog 64*, *Frog Hopper*, *Frog Man*, *Frog Race*, *Frog Run*, *Frog Trek*, *Frog Xing*, *Frog-Man*, *Frogchase*, *Frogger '93*, *Frogger 64*, *Froggix*, *Froggo*, *Froggy 64*, *Froggy on the Freeway!!*, *Froglet*, *Frogrun 64*, *Frogs*, *Green Cross Frog*, *Lady Frog* and *MR Frog*.
+- **More hopping** — *Croakit*, *Grebit*, *Hooper*, *Hop Frog*, *Hop-It*, *Hoppit*, *Jogger*, *Jumbog*, *Jump Bug*, *Jumper*, *Jumpi*, *Jumpin' Jack*, *Jumping Joey*, *Leap Frog*, *Leaper* and *Leapfrog*.
+- **Other things trying to get across** — *Alien Asylum*, *Amstrad Death Race*, *Autoroute*, *Brainteaser Boulevard*, *Bugger!*, *Caveman*, *Chicken*, *Chicken Challenge*, *Chicks!*, *Claude's Runner*, *Cricket*, *Cricketeer*, *Fish Supper*, *Gandy Dancer*, *Highway*, *Horace Goes Skiing*, *Kosmic Pirate*, *Litter Patrol*, *Lobster Liberation*, [*Logger*](https://www.mobygames.com/game/77631/logger/), *Meltdown*, *Moon Bug* and *Morris and the Computer Factory*.
+- **[Still more crossings](https://www.mobygames.com/group/7784/frogger-variants/)** — *3D Frog Frenzy*, *A+ Lion Cross*, [*Banzai Rabbit*](https://en.wikipedia.org/wiki/Banzai_Rabbit), *Christmas Super Frog*, *Defrog*, *Disney Crossy Road*, *Froggee*, *Froggy Crossing*, *Frogo*, *Frogrun!*, *Hedgehogger*, *Hopline*, *Hopping Mad*, *Hoppy*, *JayWalking*, *Karl Quappe*, *Moorfrog*, *Nanuk*, *Pacific Coast Highway*, *Pedestrian*, *Pollywog*, *Preppie!*, *Princess and Frog*, *Psycho Shopper*, *Space Hopper*, *Spider Quake*, *Squash a Frog*, *Super Bunny*, *Swamp Chomp*, *Terry's Travels*, *The Frog*, *Toad*, *Toado*, *Tommy's Chicken*, *V-Frogger*, *Vault Dash* and *Voyagers*.
+
+</details>
+
 # What It Does
 
 - **Play anywhere on the field.** Tap to hop forward or swipe in any of four directions. Keep your thumb away from the next hazard.
@@ -25,7 +49,7 @@
 # How it Really Works
 
 1. The course changes each run. The first two steps are clear, rivers begin after row 15 and the first train crosses just beyond row 30.
-2. Your score tracks the farthest safe landing. You can retreat two rows without losing points. Revisiting a row earns nothing.
+2. Your score tracks the farthest safe landing. Swipe down as many times as you like, all the way back to the starting bank. You keep your points and level. Revisiting a row earns nothing.
 3. A new level begins every 15 points. The speed limit stops rising at level 6. Later levels vary the layout and timing.
 4. The game works offline. It saves your best and sound preference in private app storage. Switching apps pauses play. If Android terminates the process, the next launch starts a new run.
 
