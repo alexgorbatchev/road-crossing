@@ -172,8 +172,8 @@ impl Renderer {
         }
         let ratio = w as f64 / 360.;
         let camera = g.camera();
-        let still = camera == g.score as f64;
-        let key = (g.seed, g.score, w, h);
+        let still = camera == g.course.focus() as f64;
+        let key = (g.seed, g.course.focus(), w, h);
         let num_bands = pool::band_count(h);
         let has_cached_ground = self
             .ground

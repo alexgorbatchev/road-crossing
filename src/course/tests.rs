@@ -246,7 +246,7 @@ fn collision_time_is_independent_of_frame_boundaries() {
 }
 
 #[test]
-fn blocked_scenery_and_a_third_retreat_leave_the_player_in_place() {
+fn only_scenery_and_the_start_block_the_return_trip() {
     let mut g = Game::new(21, Settings::default());
     g.course.rows[3] = Lane::bank(1 << 5, 8);
     for _ in 0..3 {
@@ -260,7 +260,10 @@ fn blocked_scenery_and_a_third_retreat_leave_the_player_in_place() {
         g.command(Down);
         g.advance(STEP);
     }
-    assert_eq!((g.y, g.score, g.settings.best), (1., 3, 3));
+    assert_eq!((g.y, g.score, g.settings.best), (0., 3, 3));
+    assert_eq!(g.cues.last(), Some(&Cue::Step));
+    g.command(Down);
+    assert_eq!(g.y, 0.);
     assert_eq!(g.cues.last(), Some(&Cue::Bump));
 }
 
@@ -368,15 +371,16 @@ fn boundaries_do_not_reannounce_or_change_visible_speeds() {
         assert_eq!(g.course.lane(16).speed, speed);
     }
     g.course.rows[13] = Lane::bank(0, 0);
+    g.course.rows[12] = Lane::bank(0, 0);
     for _ in 0..3 {
         g.command(Down);
         g.advance(STEP);
     }
-    assert_eq!((g.y, g.score), (13., 15));
-    assert_eq!(g.cues.last(), Some(&Cue::Bump));
-    g.course.rows[13].blocks = 1 << 3;
+    assert_eq!((g.y, g.score, g.level()), (12., 15, 2));
+    assert_eq!(g.cues.last(), Some(&Cue::Step));
+    g.course.rows[12].blocks = 1 << 3;
     g.command(Left);
-    assert_eq!((g.x, g.y), (4., 13.));
+    assert_eq!((g.x, g.y), (4., 12.));
     assert_eq!(g.cues.last(), Some(&Cue::Bump));
 }
 
@@ -442,60 +446,72 @@ fn unreachable_exit_or_isolated_start_invalidates_a_group() {
 // Exercise both endpoints and the midpoint of certified windows with the
 // actual game, including recovery, support drift and moving collisions.
 #[test]
-fn generated_routes_play_through_the_cap() {
+fn generated_routes_play_through_the_cap_and_back_to_the_start() {
     for (seed, offset) in [(10, 0), (15, 150), (91, 300), (70, 0), (67, 300)] {
         let mut g = Game::new(seed, Settings::default());
         g.advance(seed * 93);
-        while g.score < 100 {
-            let row = g.score;
-            let x = g.x as i32;
-            let start = g.time;
-            let approach = g.course.lane(row);
-            let group: Vec<_> = (row + 1..)
-                .map(|n| g.course.lane(n))
-                .take_while(|l| l.kind != Bank)
-                .cloned()
-                .collect();
-            let goal = row + 1 + group.len() as i32;
-            let exit = g.course.lane(goal);
-            assert!(goal <= (row / 15 + 1) * 15);
-            if row % 15 == 0 {
-                assert_eq!(approach.blocks, 0);
-            }
-            match row {
-                0 | 1 => assert!(group.is_empty()),
-                15 => assert_eq!((group[0].kind, group[1].kind), (Logs, Stones)),
-                30 => assert_eq!((group[0].kind, group.len(), exit.blocks), (Track, 1, 0)),
-                _ => {}
-            }
-            assert!(group.len() <= [0, 2, 2, 3, 3, 4, 4][g.level().min(6) as usize]);
-            assert!(valid_group(&group, approach, exit));
-            let (t, dest) = (0..9)
-                .filter_map(|col| {
-                    if (x.min(col)..=x.max(col)).any(|i| approach.blocked(i)) || exit.blocked(col) {
-                        return None;
+        for direction in [Up, Down] {
+            let peak = g.score;
+            let step = if direction == Up { 1 } else { -1 };
+            while if step > 0 { g.y < 100. } else { g.y > 0. } {
+                let row = g.y as i32;
+                let x = g.x as i32;
+                let start = g.time;
+                let approach = g.course.lane(row);
+                let group: Vec<_> = (1..)
+                    .map(|i| g.course.lane(row + step * i))
+                    .take_while(|l| l.kind != Bank)
+                    .cloned()
+                    .collect();
+                let goal = row + step * (1 + group.len() as i32);
+                let exit = g.course.lane(goal);
+                assert!(goal <= (row / 15 + 1) * 15);
+                if row % 15 == 0 {
+                    assert_eq!(approach.blocks, 0);
+                }
+                if step > 0 {
+                    match row {
+                        0 | 1 => assert!(group.is_empty()),
+                        15 => assert_eq!((group[0].kind, group[1].kind), (Logs, Stones)),
+                        30 => assert_eq!((group[0].kind, group.len(), exit.blocks), (Track, 1, 0)),
+                        _ => {}
                     }
-                    let ready = start + x.abs_diff(col) as u64 * STEP;
-                    let t = (ready..=ready + PERIOD)
-                        .find(|t| t % 25 == 0 && window(&group, col as f64, *t))?;
-                    Some((t, col))
-                })
-                .min()
-                .expect("route from this bank");
-            for _ in 0..x.abs_diff(dest) {
-                g.command(if dest < x { Left } else { Right });
-                g.advance(STEP);
+                    assert!(group.len() <= [0, 2, 2, 3, 3, 4, 4][g.level().min(6) as usize]);
+                }
+                assert!(valid_group(&group, approach, exit));
+                let (t, dest) = (0..9)
+                    .filter_map(|col| {
+                        if (x.min(col)..=x.max(col)).any(|i| approach.blocked(i))
+                            || exit.blocked(col)
+                        {
+                            return None;
+                        }
+                        let ready = start + x.abs_diff(col) as u64 * STEP;
+                        let t = (ready..=ready + PERIOD)
+                            .find(|t| t % 25 == 0 && window(&group, col as f64, *t))?;
+                        Some((t, col))
+                    })
+                    .min()
+                    .expect("route from this bank");
+                for _ in 0..x.abs_diff(dest) {
+                    g.command(if dest < x { Left } else { Right });
+                    g.advance(STEP);
+                }
+                g.advance(t - g.time + offset);
+                for _ in 0..row.abs_diff(goal) {
+                    g.command(direction);
+                    g.advance(STEP);
+                }
+                assert!(g.time - start <= 8000, "seed {seed} row {row}");
+                assert_eq!((g.mode, g.y, g.x), (Mode::Play, goal as f64, dest as f64));
+                assert_eq!((g.score, g.settings.best), (peak.max(goal), peak.max(goal)));
+                assert_eq!(g.level(), 1 + peak.max(goal) / 15);
+                assert!(g.course.rows.len() < 90);
+                assert!((g.camera() - g.y).abs() < 2.1);
             }
-            g.advance(t - g.time + offset);
-            for _ in row..goal {
-                g.command(Up);
-                g.advance(STEP);
-            }
-            assert!(g.time - start <= 8000, "seed {seed} row {row}");
-            assert_eq!((g.mode, g.score, g.x), (Mode::Play, goal, dest as f64));
-            assert_eq!(g.level(), 1 + goal / 15);
         }
-        assert!(g.course.rows.len() < 90);
+        assert_eq!(g.y, 0.);
+        assert!(g.score >= 100);
     }
 }
 
@@ -579,4 +595,41 @@ fn front_bumpers_cross_the_strip_at_normal_speed_in_both_directions() {
             assert!(sign * (nose(expected + 1) - end) > 0.);
         }
     }
+}
+
+#[test]
+fn a_round_trip_restores_every_lane_and_does_not_reroll_future_groups() {
+    let mut course = Course::new(13);
+    let mut original = Vec::new();
+    for row in 0..=300 {
+        course.prepare(row);
+        original.push(course.lane(row).clone());
+    }
+    let mut direct = Course::new(13);
+    direct.prepare(380);
+    for row in (0..=300).rev().chain(0..=300) {
+        course.prepare(row);
+        assert_eq!(course.lane(row), &original[row as usize]);
+        assert!(course.rows.len() <= 81);
+    }
+    course.prepare(380);
+    assert_eq!(course.rows, direct.rows);
+    assert_eq!(course.rng.0, direct.rng.0);
+}
+
+#[test]
+fn retreating_past_an_old_track_brings_its_warning_back_into_range() {
+    let mut g = Game::new(15, Settings::default());
+    g.score = 90;
+    g.y = 34.;
+    g.course.prepare(34);
+    g.course.place_tracks(&[(31, TRAIN_SPEED, PERIOD - 500)]);
+    g.command(Down);
+    g.advance(STEP);
+    g.command(Down);
+    g.advance(HOP);
+    assert_eq!((g.y, g.score, g.course.focus()), (32., 90, 33));
+    assert!(!g.cues.contains(&Cue::Bell));
+    g.advance(33);
+    assert_eq!(g.cues.last(), Some(&Cue::Bell));
 }

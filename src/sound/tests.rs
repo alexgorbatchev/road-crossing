@@ -94,12 +94,15 @@ fn ambience_follows_nearby_lanes_with_stereo_pan_and_train_tail_cutoff() {
     assert_eq!(Bed::at(&g).water, 1.);
     g.y = 31.;
     g.score = 31;
+    g.course.prepare(g.score);
     g.time = 6500 + WARNING - g.course.lane(31).clock(0);
     assert_eq!(Bed::at(&g).rail, 1.);
     g.score = 24;
+    g.course.prepare(g.score);
     g.y = 22.;
     assert!(Bed::at(&g).rail > 0.);
     g.score = 31;
+    g.course.prepare(g.score);
     g.y = 31.;
     g.time += CLEAR - WARNING;
     assert!(Bed::at(&g).rail < 1.);

@@ -503,6 +503,7 @@ fn warnings_follow_the_rail_clock_and_drift_direction() {
             .any(|key| matches!(key, Asset::Train { nose: true, .. }))
     );
     g.score = 16;
+    g.course.prepare(g.score);
     g.y = 16.;
     g.x = 0.;
     g.level_until = g.time + 950;
@@ -517,6 +518,7 @@ fn effects_and_cause_specific_results_have_distinct_frames() {
     let mut renderer = Renderer::default();
     let mut g = Game::new(7, Default::default());
     g.score = 15;
+    g.course.prepare(g.score);
     g.y = 16.;
     g.settings.best = 15;
     g.time = 2900;
@@ -542,6 +544,7 @@ fn a_passing_van_hides_the_feet_but_leaves_the_head_visible() {
     g.started = true;
     g.y = 4.;
     g.score = 4;
+    g.course.prepare(g.score);
     g.time = 5637;
     g.facing = Direction::Up;
     let mut has_van = false;
@@ -595,6 +598,7 @@ fn new_courses_drop_offscreen_logs_and_stale_ground() {
     let mut renderer = Renderer::default();
     let mut g = Game::new(2, Default::default());
     g.score = 16;
+    g.course.prepare(g.score);
     g.y = 16.;
     g.time = 800;
     renderer.render(&g, PHONE, 180, 320);
@@ -607,6 +611,7 @@ fn new_courses_drop_offscreen_logs_and_stale_ground() {
     assert!(!logs.is_empty());
     let mut other = Game::new(72, Default::default());
     other.score = 16;
+    other.course.prepare(other.score);
     other.y = 16.;
     other.time = 800;
     let next = renderer.render(&other, PHONE, 180, 320);
@@ -1181,9 +1186,9 @@ fn recorded_band_render_matches_direct_canvas_bit_for_bit() {
     let mut g = Game::new(7, Default::default());
     g.started = true;
     g.score = 15;
+    g.course.prepare(g.score);
     g.y = 15.;
     g.x = 4.;
-    g.course.prepare(g.score);
     let phase = g.course.lane(31).clock(0);
     g.time = (PERIOD * 2 - phase) % PERIOD + 250;
     let layout = Layout {

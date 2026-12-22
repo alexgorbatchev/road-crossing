@@ -15,10 +15,10 @@ impl Canvas<'_> {
     fn visible_rows(&self, g: &Game) -> (i32, i32) {
         // Android may briefly report a very narrow surface during resize.
         // Keep a neighbour for the shore and verge checks in both directions.
-        let first =
-            ((self.camera - (self.height * 0.36 + 90.) / PITCH).floor() as i32).max(g.score - 31);
-        let last =
-            ((self.camera + (self.height * 0.67 + 110.) / PITCH).ceil() as i32).min(g.score + 47);
+        let first = ((self.camera - (self.height * 0.36 + 90.) / PITCH).floor() as i32)
+            .max(g.course.focus() - 31);
+        let last = ((self.camera + (self.height * 0.67 + 110.) / PITCH).ceil() as i32)
+            .min(g.course.focus() + 47);
         (first, last)
     }
     pub(super) fn terrain(&mut self, g: &Game) {

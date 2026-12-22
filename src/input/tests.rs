@@ -157,3 +157,37 @@ fn losing_focus_mid_impact_preserves_the_loss_without_replaying_it() {
     assert_eq!(s.game.settings.best, 1);
     assert!(s.game.cues.is_empty());
 }
+
+#[test]
+fn buffered_down_swipes_return_to_the_start_without_farming_points() {
+    let mut s = session();
+    s.game.course.place_tracks(&[]);
+    for _ in 0..6 {
+        tap(&mut s, 190., 450.);
+        s.advance(267);
+    }
+    s.advance(350);
+    assert_eq!(s.game.camera(), 6.);
+    for row in (0..6).rev() {
+        point(&mut s, 0, 170., 100., 0);
+        point(&mut s, 2, 170., 153., 60);
+        point(&mut s, 1, 170., 300., 90);
+        s.advance(if row == 5 { 200 } else { 267 });
+        assert_eq!((s.game.y, s.game.score), (row as f64, 6));
+        if row == 4 {
+            assert_eq!(s.game.camera(), 6.);
+            s.handle(Event::Back);
+            s.advance(2000);
+            assert_eq!(s.game.camera(), 6.);
+            s.handle(Event::Back);
+            s.advance(3000);
+        }
+    }
+    s.advance(350);
+    assert_eq!((s.game.camera(), s.game.settings.best), (1., 6));
+    for row in 1..=7 {
+        tap(&mut s, 210., 620.);
+        s.advance(267);
+        assert_eq!((s.game.y, s.game.score), (row as f64, row.max(6)));
+    }
+}

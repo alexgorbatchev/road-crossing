@@ -160,7 +160,7 @@ impl Game {
     }
     pub fn camera(&self) -> f64 {
         let t = ((self.time - self.camera_time) as f64 / 350.).min(1.);
-        self.camera_start + (self.score as f64 - self.camera_start) * t * t * (3. - 2. * t)
+        self.camera_start + (self.course.focus() as f64 - self.camera_start) * t * t * (3. - 2. * t)
     }
     pub fn level(&self) -> i32 {
         1 + self.score / 15
@@ -212,7 +212,7 @@ impl Game {
             Direction::Right => (self.x + 1., row),
         };
         if !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x)
-            || y < 0.max(self.score - 2)
+            || y < 0
             || self.course.lane(y).blocked(x as i32)
         {
             self.bump_until = self.time + 120;
@@ -259,9 +259,15 @@ impl Game {
             Kind::Stones => Cue::Click,
             _ => Cue::Step,
         });
-        if row > self.score {
+        // Allow a one-row dodge without scrolling. A longer retreat
+        // keeps the next landing visible, even in the leftmost column.
+        let focus = self.course.focus().clamp(row, row + 1);
+        if focus != self.course.focus() {
             self.camera_start = self.camera();
             self.camera_time = self.time;
+            self.course.prepare(focus);
+        }
+        if row > self.score {
             self.score = row;
             if self.score % 15 == 0 {
                 self.level_until = self.time + 950
@@ -273,11 +279,11 @@ impl Game {
                 }
                 self.settings.best = self.score;
             }
-            self.course.prepare(self.score);
         }
     }
     pub(crate) fn warning_rows(&self) -> std::ops::RangeInclusive<i32> {
-        (self.score - 2).max(0)..=self.score + 7
+        let focus = self.course.focus();
+        (focus - 2).max(0)..=focus + 7
     }
     fn warn(&mut self, previous: u64) {
         for row in self.warning_rows() {

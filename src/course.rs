@@ -21,19 +21,20 @@ pub enum Kind {
 }
 use Kind::*;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Body {
     pub x: f64,
     pub len: f64,
     pub paint: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lane {
     pub kind: Kind,
     pub speed: f64,
     pub blocks: u16,
     pub decor: u32,
+    seed: u64,
     phase: u64,
     bodies: Vec<Body>,
 }
@@ -73,6 +74,7 @@ impl Lane {
             speed: 0.,
             blocks,
             decor,
+            seed: 0,
             phase: 0,
             bodies: vec![],
         }
@@ -125,6 +127,7 @@ impl Lane {
         ok
     }
     fn generate(kind: Kind, level: u32, rng: &mut Random) -> Self {
+        let seed = rng.0;
         let dir = if rng.pick(2) == 0 { -1. } else { 1. };
         let speed = dir
             * match kind {
@@ -135,6 +138,7 @@ impl Lane {
             };
         let mut lane = Self {
             kind,
+            seed,
             speed,
             phase: rng.pick(PERIOD as u32) as u64,
             ..Self::bank(0, rng.next_u32())
@@ -315,32 +319,98 @@ fn valid_group(lanes: &[Lane], approach: &Lane, exit: &Lane) -> bool {
     })
 }
 
+// Keep only the inputs needed to rebuild a lane outside the active window.
+// A track's direction can be overridden after generation to separate signals.
+#[derive(Clone, Copy)]
+enum Plan {
+    Bank { blocks: u16, decor: u32 },
+    Hazard { kind: Kind, seed: u64, east: bool },
+}
+
+impl Plan {
+    fn record(lane: &Lane) -> Self {
+        if lane.kind == Bank {
+            Self::Bank {
+                blocks: lane.blocks,
+                decor: lane.decor,
+            }
+        } else {
+            Self::Hazard {
+                kind: lane.kind,
+                seed: lane.seed,
+                east: lane.speed > 0.,
+            }
+        }
+    }
+    fn build(self, row: i32) -> Lane {
+        match self {
+            Self::Bank { blocks, decor } => Lane::bank(blocks, decor),
+            Self::Hazard { kind, seed, east } => {
+                let mut lane = Lane::generate(kind, 1 + row as u32 / 15, &mut Random(seed));
+                if kind == Track {
+                    lane.speed = if east { TRAIN_SPEED } else { -TRAIN_SPEED };
+                }
+                lane
+            }
+        }
+    }
+}
+
 pub struct Course {
     rng: Random,
+    plans: Vec<Plan>,
+    focus: i32,
     base: i32,
     rows: VecDeque<Lane>,
 }
 impl Course {
     pub fn new(seed: u64) -> Self {
         let mut rng = Random(seed);
-        let rows = (0..3).map(|_| Lane::bank(0, rng.next_u32())).collect();
-        let mut course = Self { rng, base: 0, rows };
+        let rows: VecDeque<_> = (0..3).map(|_| Lane::bank(0, rng.next_u32())).collect();
+        let plans = rows.iter().map(Plan::record).collect();
+        let mut course = Self {
+            rng,
+            plans,
+            focus: 0,
+            base: 0,
+            rows,
+        };
         course.prepare(0);
         course
     }
     pub fn lane(&self, row: i32) -> &Lane {
         &self.rows[(row - self.base) as usize]
     }
-    pub fn prepare(&mut self, score: i32) {
-        // Extend before pruning: the previous rest bank determines the
-        // legal approaches even when a replay skips a large span of rows.
-        while self.base + self.rows.len() as i32 <= score + 48 {
-            self.group()
+    pub fn focus(&self) -> i32 {
+        self.focus
+    }
+    pub fn prepare(&mut self, focus: i32) {
+        self.focus = focus;
+        let first = (focus - 32).max(0);
+        let last = focus + 48;
+        // Extend before pruning so a replay can jump straight to a distant
+        // row. Only new groups get to consume the course's random stream.
+        while self.base + self.rows.len() as i32 <= last {
+            let next = self.base + self.rows.len() as i32;
+            if let Some(plan) = self.plans.get(next as usize) {
+                self.rows.push_back(plan.build(next));
+            } else {
+                let start = self.rows.len();
+                self.group();
+                self.plans
+                    .extend(self.rows.range(start..).map(Plan::record));
+            }
         }
-        while self.base < score - 32 {
+        while self.base < first {
             self.rows.pop_front();
             self.base += 1
         }
+        while self.base > first {
+            self.base -= 1;
+            self.rows
+                .push_front(self.plans[self.base as usize].build(self.base));
+        }
+        self.rows.truncate((last - first + 1) as usize);
     }
     fn river_fits(&self, pending: &[Kind]) -> bool {
         // Count both accepted rows and the unfinished group. A level
@@ -427,8 +497,12 @@ impl Course {
             if lanes[0].kind == Track && previous.kind == Track {
                 lanes[0].speed = -previous.speed;
             }
-            if valid_group(&lanes, approach, &exit) {
-                self.rows.extend(lanes);
+            if !valid_group(&lanes, approach, &exit) {
+                continue;
+            }
+            lanes.reverse();
+            if valid_group(&lanes, &exit, approach) {
+                self.rows.extend(lanes.into_iter().rev());
                 self.rows.push_back(exit);
                 return;
             }

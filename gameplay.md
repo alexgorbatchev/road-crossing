@@ -6,7 +6,7 @@
 
 Get as far as possible in one continuous run. Each new row you reach safely earns one point. You have one life. There is no finish line, countdown between stages or score multiplier.
 
-Start on a grassy bank. Watch the lanes ahead, find a gap and tap to hop. Sometimes the best move is sideways to line up with a log, or backward to wait for a train. The camera follows your progress, so you can give up a little ground without losing points.
+Start on a grassy bank. Watch the lanes ahead, find a gap and tap to hop. Sometimes the best move is sideways to line up with a log, or backward to wait for a train. The camera follows your progress, so you can return to the start without losing points.
 
 ## Start and controls
 
@@ -36,7 +36,7 @@ The playable strip is nine tiles wide. Column centers run from 0 to 8. The outsi
 
 A hop follows a low arc, rising half a tile at its midpoint. Its ground position moves linearly. The arc communicates the move and gives no protection from vehicles. A shadow marks the ground position. Trees, rocks, the side edges and the rear limit block moves before takeoff. A blocked move gives a short bump and leaves the character in place. It never spends a point or starts the run.
 
-After a safe landing, ease the camera toward the highest row reached over 350 ms. If another landing advances the target, continue smoothly from the current view. Keep that row roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. The camera never scrolls backward. The lowest reachable row is the higher of row 0 and the highest safe row minus two. Scenery outside the strip is decorative.
+After a safe landing, ease the camera toward the new row over 350 ms. A single step back leaves the view in place. Keep scrolling on longer retreats with the fox one row below the camera target. Start each adjustment from the current view, even during a previous adjustment. Keep the target roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. Allow retreat all the way to row 0. Scenery outside the strip is decorative.
 
 ## Reading each lane
 
@@ -102,7 +102,7 @@ Separate groups with at least one grassy rest row. Introduce logs on row 16 and 
 
 Give the first track a clear bank on both sides. At the speed cap, vary direction, spacing, vehicle mix and the timing of adjacent lanes.
 
-For each group, check that a player can reach the next rest row from every accessible approach tile, with sideways movement and waiting allowed. Include blockers, moving supports, the hop duration and train warnings in the check. Require a route within eight seconds from arrival with a window of at least 300 ms to begin the crossing. Reject impossible groups and substitute an open bank if generation runs out of candidates. Never require a blind jump into a lane outside the camera.
+Check each group in both directions. A player must be able to reach the opposite rest row from every accessible approach tile, with sideways movement and waiting allowed. Include blockers, moving supports, the hop duration and train warnings in the check. Require a route within eight seconds from arrival with a window of at least 300 ms to begin the crossing. Reject impossible groups and substitute an open bank if generation runs out of candidates. Never require a blind jump into a lane outside the camera.
 
 ## Score, loss and retry
 
@@ -143,7 +143,7 @@ Give loss and warnings priority over movement and engine sounds. Stop loops on p
 - Reach row 15, retreat and return. Confirm level 2 appears once, the best stays at 15 on a fresh install and nearby vehicles maintain speed. Cross rows 75 and 90 to verify that the level advances from 6 to 7 while the speed cap stays fixed.
 - Time a normal lane across the full strip in levels 1 and 6. Expect 4.5 and 2 seconds. Check a four-tile gap in the fastest lane and verify the 373 ms start window.
 - Tap once, then hold. Confirm one move and no repeat. Swipe while landing and confirm at most one additional hop.
-- Try to enter a tree, move beyond the left edge and retreat three rows. Confirm each forbidden move leaves the score and position unchanged.
+- Retreat from beyond row 32 to the starting bank. Check that earlier scenery, traffic, water and train warnings return and the score stays put. Try to move behind row 0, enter a tree or move beyond the left edge. Each blocked move leaves the score and position unchanged.
 - Hop into the side of a passing car, then repeat moving backward into a truck. Confirm the fox stumbles back, the score stays put and the next move works on the usual beat.
 - Cross a lane as a truck passes between rendered frames. A bumper hit during the hop must end the run even if both endpoints are clear.
 - Land exactly 0.1 tile inside a log, ride it and jump against the current. Repeat just outside the margin and confirm a splash.
