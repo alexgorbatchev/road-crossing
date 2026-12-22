@@ -196,6 +196,7 @@ fn a_stumble_back_to_a_log_checks_support_at_the_original_fractional_position() 
         g.command(Up);
         g.advance(HOP);
         assert_eq!((g.x, g.y, g.score), (4.25, 0., 0));
+        assert_eq!(g.water_landing().is_some(), safe);
         if safe {
             assert_eq!(g.cues, [Cue::Hop, Cue::Bump, Cue::Wood]);
             g.advance(50);
@@ -270,7 +271,9 @@ fn log_margin_is_inclusive_and_support_is_checked_only_at_landing() {
         g.command(Up);
         g.advance(199);
         assert_eq!(g.mode, Mode::Play);
+        assert!(g.water_landing().is_none());
         g.advance(1);
+        assert_eq!(g.water_landing().is_some(), safe);
         if safe {
             assert_eq!(g.score, 1);
             assert!(g.cues.contains(&Cue::Wood));

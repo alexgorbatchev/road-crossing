@@ -903,6 +903,147 @@ fn three_left_approaches_remain_distinct_at_the_horizon() {
 }
 
 #[test]
+fn water_landing_freezes_on_pause_and_releases_on_a_buffered_jump() {
+    use crate::course::{HOP, STEP};
+    let mut g = fixed_scene(0, &[]);
+    g.course.place_logs(1);
+    g.course.place_stones(2);
+    g.command(Direction::Up);
+    g.advance(HOP + 50);
+    let dip = river::rider_lift(&g);
+    assert!(dip < 0.);
+    g.pause();
+    g.advance(900);
+    g.resume();
+    g.advance(3000);
+    assert_eq!(river::rider_lift(&g), dip);
+
+    g.command(Direction::Up);
+    g.advance(STEP - HOP - 50);
+    let leaving = river::rider_lift(&g);
+    assert!(leaving < 0.);
+    assert_eq!(g.takeoff().unwrap().1, 0);
+    assert!((g.x - 4.0536).abs() < 1e-10);
+    g.advance(HOP / 2);
+    // The log has now sprung back up. The fox follows its own arc.
+    assert_eq!(g.height(), 0.5);
+    assert!(river::rider_lift(&g) > leaving && river::rider_lift(&g) < 0.);
+    g.advance(HOP / 2);
+    assert_eq!((g.x, g.y, g.score), (4., 2., 2));
+    assert_eq!(river::rider_lift(&g), 0.);
+    g.advance(40);
+    assert!(river::rider_lift(&g) < 0.);
+    g.retry();
+    assert!(g.water_landing().is_none());
+}
+
+#[test]
+fn water_landing_moves_rider_and_one_deck_together() {
+    use crate::course::HOP;
+    let mut renderer = Renderer::default();
+    for (kind, dip, rebound, settled) in [(Kind::Logs, 55, 170, 252), (Kind::Stones, 42, 130, 190)]
+    {
+        let place = |g: &mut Game| match kind {
+            Kind::Logs => g.course.place_logs(1),
+            _ => g.course.place_stones(1),
+        };
+        let mut rider = fixed_scene(0, &[]);
+        let mut control = fixed_scene(0, &[]);
+        // Add the control deck just after touchdown. Both runs have the
+        // same camera, drift and landing pose. Only one landed on a deck.
+        place(&mut rider);
+        for g in [&mut rider, &mut control] {
+            // Land near the trailing end just before the pattern wraps.
+            // By rebound the log no longer covers the original column.
+            if kind == Kind::Logs {
+                g.x = 1.;
+            }
+            g.time = PERIOD - HOP - 25;
+            g.command(Direction::Up);
+            g.advance(HOP);
+        }
+        place(&mut control);
+        for age in [0, dip, rebound, settled - 1, settled] {
+            for g in [&mut rider, &mut control] {
+                g.advance(PERIOD - 25 + age - g.time);
+            }
+            let mut draw = |g: &Game| {
+                let mut c = board(&mut renderer);
+                c.ratio = 3.;
+                c.surface = Pixmap::new(1080, 1920).unwrap();
+                c.time = g.time;
+                c.world(g, PHONE);
+                c.surface
+            };
+            let a = draw(&rider);
+            let b = draw(&control);
+            if age == 0 || age == settled {
+                assert!(a == b, "{kind:?} at {age} ms");
+                continue;
+            }
+            if age == settled - 1 {
+                // Less than 0.002 pixels of motion remain. Switching
+                // rasterizers here used to flash the entire outline.
+                let changed = a
+                    .data()
+                    .iter()
+                    .zip(b.data())
+                    .filter(|(u, v)| u.abs_diff(**v) > 16)
+                    .count();
+                assert!(changed < 20, "{kind:?} changed {changed} channels");
+                continue;
+            }
+            // With the camera fixed, read the top of the ears and the
+            // front edge of the pale stone or golden timber at native size.
+            let edges = |surface: &Pixmap| {
+                let (column, head) = if kind == Kind::Logs {
+                    (330, 205..316)
+                } else {
+                    (483, 440..550)
+                };
+                let ears = (950..1160)
+                    .find(|&y| {
+                        head.clone()
+                            .any(|x| surface.pixel(x, y).unwrap().alpha() > 200)
+                    })
+                    .unwrap();
+                let deck = (1050..1210)
+                    .rev()
+                    .find(|&y| {
+                        let p = surface.pixel(column, y).unwrap();
+                        p.blue() > 215 && p.green() > 140
+                    })
+                    .unwrap();
+                (ears as i32, deck as i32)
+            };
+            let (ears, deck) = edges(&a);
+            let (rest_ears, rest_deck) = edges(&b);
+            let movement = ears - rest_ears;
+            assert!(
+                if age == dip {
+                    movement >= 6
+                } else {
+                    movement <= -2
+                },
+                "{kind:?} at {age} ms: {movement}"
+            );
+            assert!(
+                movement.abs_diff(deck - rest_deck) <= 1,
+                "{kind:?} at {age} ms: {movement}, deck {}",
+                deck - rest_deck
+            );
+            assert!(
+                a.pixels()
+                    .chunks(1080)
+                    .zip(b.pixels().chunks(1080))
+                    .all(|(a, b)| a[630..] == b[630..]),
+                "neighbor moved"
+            );
+        }
+    }
+}
+
+#[test]
 fn water_is_visible_around_the_bevels_of_the_first_stone() {
     // At the first river a rectangular shadow used to fill both
     // exposed corners on the near side of the stone in column zero.

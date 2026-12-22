@@ -41,6 +41,7 @@ const LOOK_AHEAD: f64 = 2.5;
 enum Asset {
     Plant(u8, Color, bool),
     Stone(u8),
+    WaterLanding,
     Log {
         length: u64,
         grain: u32,
@@ -211,7 +212,7 @@ impl Renderer {
         // Log lengths are continuous, so keep only the currently visible logs.
         let recent = g.time.saturating_sub(crate::course::PERIOD)..=g.time;
         c.renderer.figures.retain(|id, figure| {
-            if matches!(id, Asset::Log { .. }) {
+            if matches!(id, Asset::Log { .. } | Asset::WaterLanding) {
                 figure.last_seen.take().is_some()
             } else {
                 figure.last_seen.is_some_and(|t| recent.contains(&t))

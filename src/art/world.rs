@@ -167,6 +167,7 @@ impl Canvas<'_> {
         let pause = layout.pause();
         let header = pause.1 * self.scale + (pause.3 * self.scale).max(41.) + 6.;
         let mut signals = Vec::new();
+        let landing = g.water_landing();
         let impact = matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
         for row in (first..=last).rev() {
             let y = row as f64;
@@ -195,7 +196,7 @@ impl Canvas<'_> {
                 *columns.end() as f64,
                 |b| match lane.kind {
                     Kind::Road | Kind::Track => self.vehicle(b, y, lane.speed),
-                    Kind::Logs | Kind::Stones => self.raft(b, y, lane.speed, g.time),
+                    Kind::Logs | Kind::Stones => self.raft(b, row, lane, landing),
                     _ => {}
                 },
             );

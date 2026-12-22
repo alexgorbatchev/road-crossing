@@ -67,6 +67,8 @@ Logs are two to four tiles long and move with the row's current. Leave one to tw
 
 At touchdown, use the center of the player's feet and the support's position at that instant. The center must fall inside the support, at least 0.1 tile from both ends. The exact margin counts as safe. Water beneath an airborne hop is harmless.
 
+On a safe landing, dip just the log or stone under the fox, rebound once and settle. A log takes 252 ms and a stone gives a smaller, firmer bounce over 190 ms. Keep the paws on the moving surface until takeoff. A queued hop can leave during the dip. The support finishes rebounding independently, with no change to jump timing, drift or the landing margin.
+
 A sideways hop along a river can land back on the same support or on a different one. A rider keeps the same offset on a log. If the log moves 0.4 tile right, the rider moves 0.4 tile right. Crossing the outside edge with the rider's center is fatal even when part of the log remains visible. Show an outward arrow and play a warning when the rider is within one tile of the edge and drifting toward it.
 
 Take off from the actual carried position. Once airborne, the character stops inheriting the current. A sideways hop travels exactly one tile, preserving the fractional offset on water. Reject a target outside the strip. On grass, road or track the target must be a valid column center. A forward or backward hop aims for the nearest column center, with ties going to the lower playable column. Check the destination support again at landing. A log visible at takeoff may already have moved away.
@@ -125,7 +127,7 @@ Use original sounds. The recorded mix does not isolate individual effects. Start
 | Accepted move | One short rising note at takeoff. A queued move sounds only when launched. | Hop and shadow |
 | Blocked move | Quiet low tap instead of a hop | Brief bump |
 | Side of a car or truck | One low tap on contact, followed by the landing sound | Three gold marks as the fox recoils and lands back at takeoff |
-| Safe landing | Wood knock on a log, light click on a stone, soft step on land | Landing compression |
+| Safe landing | Wood knock on a log, light click on a stone, soft step on land | Landing compression, plus a dip and rebound on water |
 | Traffic | Fade the nearest engine in within two rows and pan it across the lane | Moving vehicle |
 | Drifting toward the edge | One warning tick on entering the outer tile. Rearm after leaving it. | Outward arrow |
 | Train | Bell at warning onset and 0.5 s later. Rumble from entry through tail clearance. | Red rails, signal and arrow |

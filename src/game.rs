@@ -95,12 +95,20 @@ pub struct Game {
     pub level_until: u64,
     pub record_until: u64,
     hop: Option<Hop>,
+    water_landing: Option<WaterLanding>,
     stumble_at: Option<u64>,
     ready: u64,
     queued: Option<Direction>,
     camera_start: f64,
     camera_time: u64,
     pub(crate) seed: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WaterLanding {
+    pub row: i32,
+    pub x: f64,
+    pub time: u64,
 }
 
 impl Game {
@@ -122,6 +130,7 @@ impl Game {
             level_until: 0,
             record_until: 0,
             hop: None,
+            water_landing: None,
             stumble_at: None,
             ready: 0,
             queued: None,
@@ -158,6 +167,12 @@ impl Game {
     }
     pub(crate) fn takeoff(&self) -> Option<(Option<Direction>, u64)> {
         self.hop.map(|h| (h.facing_at_takeoff, self.time - h.start))
+    }
+    pub(crate) fn water_landing(&self) -> Option<WaterLanding> {
+        // The previous support can still be moving after a buffered takeoff.
+        // Two landings are always at least one step apart.
+        let at = self.hop.map_or(self.time, |hop| hop.start);
+        self.water_landing.filter(|hit| at - hit.time < STEP)
     }
     pub(crate) fn stumble_progress(&self) -> Option<f64> {
         self.stumble_at
@@ -228,9 +243,16 @@ impl Game {
     fn touchdown(&mut self) {
         let row = self.y as i32;
         let lane = self.course.lane(row);
-        if matches!(lane.kind, Kind::Logs | Kind::Stones) && !lane.supports(self.time, self.x) {
-            self.lose(Cause::Water);
-            return;
+        if matches!(lane.kind, Kind::Logs | Kind::Stones) {
+            if !lane.supports(self.time, self.x) {
+                self.lose(Cause::Water);
+                return;
+            }
+            self.water_landing = Some(WaterLanding {
+                row,
+                x: self.x,
+                time: self.time,
+            });
         }
         self.cues.push(match lane.kind {
             Kind::Logs => Cue::Wood,

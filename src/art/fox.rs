@@ -96,7 +96,8 @@ impl Canvas<'_> {
             _ => 0.,
         };
         // Project the feet continuously over supports of different heights.
-        let floor = deck(y.floor()) + (deck(y.ceil()) - deck(y.floor())) * y.fract();
+        let floor =
+            deck(y.floor()) + (deck(y.ceil()) - deck(y.floor())) * y.fract() + river::rider_lift(g);
         let mut scale = 1. - 0.13 * g.squash();
         let mut height = g.height() + floor;
         if let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode {
