@@ -38,6 +38,10 @@ impl Course {
     pub(crate) fn place_logs(&mut self, row: i32) {
         self.rows[(row - self.base) as usize] = lane(Logs, 0.8, &[2.6], 3.5);
     }
+
+    pub(crate) fn place_car(&mut self, row: i32) {
+        self.rows[(row - self.base) as usize] = lane(Road, 2., &[4.], 1.4);
+    }
 }
 
 fn one_lane(lane: Lane) -> Game {
@@ -58,11 +62,146 @@ fn four_tile_gap_has_exactly_373_ms_of_launch_slack() {
         g.advance(start);
         g.command(Up);
         g.advance(180);
+        if start == 99 {
+            // One millisecond early meets the departing truck's side.
+            g.advance(STEP - 180);
+            assert_eq!((g.y, g.score, g.mode), (0., 0, Mode::Play));
+            assert_eq!(g.cues, [Cue::Hop, Cue::Bump, Cue::Step]);
+            continue;
+        }
         g.command(Up);
         g.advance(1000);
         assert_eq!(g.score == 2, safe, "launch at {start}");
         if !safe {
             assert_eq!(g.mode, Mode::Result(Cause::Traffic));
+        }
+    }
+}
+
+#[test]
+fn jumping_into_a_side_panel_returns_to_takeoff_without_scoring() {
+    for (dir, from) in [(Up, 0), (Down, 2)] {
+        for speed in [-5., -1.5, 1.5, 5.] {
+            for len in [1.4, 2.6] {
+                for frame in [1, 7, 16, 32, 70, STEP] {
+                    let mut g = one_lane(lane(Road, speed, &[4. - 0.07 * speed], len));
+                    g.y = from as f64;
+                    g.score = from;
+                    g.settings.best = from;
+                    g.command(dir);
+                    while g.time < STEP && g.mode == Mode::Play {
+                        g.advance(frame.min(STEP - g.time));
+                    }
+                    assert_eq!(g.mode, Mode::Play, "{dir:?} {speed} {len} {frame}");
+                    assert_eq!((g.time, g.x, g.y, g.height()), (STEP, 4., from as f64, 0.));
+                    assert_eq!((g.score, g.settings.best), (from, from));
+                    assert_eq!(g.cues, [Cue::Hop, Cue::Bump, Cue::Step]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stumble_keeps_the_arc_and_accepts_one_buffered_move_after_pause() {
+    let mut g = one_lane(lane(Road, 2., &[4.], 1.4));
+    g.command(Up);
+    g.advance(70);
+    assert_eq!(g.cues, [Cue::Hop]);
+    assert!((g.y - 0.35).abs() < 1e-10);
+    g.advance(30);
+    assert!(g.y > 0. && g.y < 0.35);
+    assert_eq!((g.height(), g.camera()), (0.5, 0.));
+    let y = g.y;
+    g.pause();
+    g.advance(1700);
+    g.resume();
+    g.advance(3000);
+    assert_eq!((g.time, g.y, g.mode), (100, y, Mode::Play));
+    g.advance(66);
+    g.command(Up);
+    g.advance(1);
+    g.command(Left);
+    g.command(Right);
+    g.advance(33);
+    assert_eq!((g.y, g.squash(), g.score), (0., 1., 0));
+    g.advance(STEP - HOP);
+    assert_eq!(g.facing, Left);
+    assert_eq!(g.cues, [Cue::Step, Cue::Hop]);
+    g.advance(HOP);
+    assert_eq!((g.x, g.y, g.score), (3., 0., 0));
+}
+
+#[test]
+fn a_bumper_at_the_corner_or_later_is_fatal_even_during_a_stumble() {
+    for speed in [-5., 5.] {
+        for ms in [70, 71, 160, 210] {
+            let x = 4. - speed * (0.95 / 5. + f64::from(ms) / 1000.);
+            let mut g = one_lane(lane(Road, speed, &[x], 1.4));
+            g.command(Up);
+            g.advance(1000);
+            assert_eq!(
+                (g.time, g.mode),
+                (ms as u64 + 500, Mode::Result(Cause::Traffic))
+            );
+            assert_eq!(g.cues, [Cue::Loss(Cause::Traffic)]);
+            // The same tie must resolve identically in either lane order.
+            for (dir, from) in [(Up, 0), (Down, 2)] {
+                let mut g = one_lane(lane(Road, speed, &[4.], 1.4));
+                g.y = from as f64;
+                g.course.rows[from] = lane(Road, speed, &[x], 1.4);
+                g.command(dir);
+                g.advance(1000);
+                assert_eq!(
+                    (g.time, g.mode),
+                    (ms as u64 + 500, Mode::Result(Cause::Traffic))
+                );
+                assert_eq!(g.cues, [Cue::Loss(Cause::Traffic)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn hopping_along_a_road_into_either_bumper_is_fatal() {
+    for (dir, sign) in [(Left, -1.), (Right, 1.)] {
+        for speed in [-1.5, 1.5] {
+            let mut g = one_lane(lane(Road, speed, &[4. + 1.3 * sign], 1.4));
+            g.y = 1.;
+            g.command(dir);
+            g.advance(HOP);
+            assert!(matches!(g.mode, Mode::Impact(Cause::Traffic, _)));
+            assert_eq!(g.cues, [Cue::Loss(Cause::Traffic)]);
+        }
+    }
+}
+
+#[test]
+fn a_train_side_is_always_fatal() {
+    let mut g = one_lane(lane(Track, TRAIN_SPEED, &[], 0.));
+    // A train centred on the strip at takeoff still spans it at contact.
+    g.course.rows[1].phase = WARNING + 875;
+    g.command(Up);
+    g.advance(1000);
+    assert_eq!((g.time, g.mode), (560, Mode::Result(Cause::Train)));
+    assert_eq!(g.cues, [Cue::Loss(Cause::Train)]);
+}
+
+#[test]
+fn a_stumble_back_to_a_log_checks_support_at_the_original_fractional_position() {
+    for (center, safe) in [(4.25, true), (4.7, false)] {
+        let mut g = one_lane(lane(Road, 2., &[4.], 1.4));
+        g.course.rows[0] = lane(Logs, 1., &[center], 1.4);
+        g.x = 4.25;
+        g.command(Up);
+        g.advance(HOP);
+        assert_eq!((g.x, g.y, g.score), (4.25, 0., 0));
+        if safe {
+            assert_eq!(g.cues, [Cue::Hop, Cue::Bump, Cue::Wood]);
+            g.advance(50);
+            assert!((g.x - 4.3).abs() < 1e-10);
+        } else {
+            assert_eq!(g.mode, Mode::Impact(Cause::Water, 500));
         }
     }
 }

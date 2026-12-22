@@ -32,6 +32,29 @@ struct Hop {
     from: (f64, f64),
     to: (f64, f64),
 }
+impl Hop {
+    fn position(self, time: u64, stumble_at: Option<u64>) -> (f64, f64) {
+        // Reverse just the ground path. Keep the original arc, landing
+        // instant and input window even when taking off from a moving log.
+        let t = if let Some(at) = stumble_at {
+            let landing = self.start + HOP;
+            let contact = (at - self.start) as f64 / HOP as f64;
+            contact * (landing - time) as f64 / (landing - at) as f64
+        } else {
+            (time - self.start) as f64 / HOP as f64
+        };
+        (
+            self.from.0 + (self.to.0 - self.from.0) * t,
+            self.from.1 + (self.to.1 - self.from.1) * t,
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Contact {
+    Side,
+    Fatal(Cause),
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub best: i32,
@@ -72,6 +95,7 @@ pub struct Game {
     pub level_until: u64,
     pub record_until: u64,
     hop: Option<Hop>,
+    stumble_at: Option<u64>,
     ready: u64,
     queued: Option<Direction>,
     camera_start: f64,
@@ -98,6 +122,7 @@ impl Game {
             level_until: 0,
             record_until: 0,
             hop: None,
+            stumble_at: None,
             ready: 0,
             queued: None,
             camera_start: 0.,
@@ -133,6 +158,10 @@ impl Game {
     }
     pub(crate) fn takeoff(&self) -> Option<(Option<Direction>, u64)> {
         self.hop.map(|h| (h.facing_at_takeoff, self.time - h.start))
+    }
+    pub(crate) fn stumble_progress(&self) -> Option<f64> {
+        self.stumble_at
+            .map(|at| (self.time - at) as f64 / (self.ready - at) as f64)
     }
     pub fn height(&self) -> f64 {
         self.hop.map_or(0., |h| {
@@ -189,6 +218,7 @@ impl Game {
     }
     fn lose(&mut self, cause: Cause) {
         self.hop = None;
+        self.stumble_at = None;
         self.edge = 0;
         self.queued = None;
         self.mode = Mode::Impact(cause, 500);
@@ -254,6 +284,50 @@ impl Game {
         }
         self.edge = edge;
     }
+    fn vehicle_contact(&self, x: f64, y: f64, dt: u64) -> Option<(f64, Contact)> {
+        let mut first: Option<(f64, Contact)> = None;
+        for row in self.y.min(y).floor() as i32..=self.y.max(y).ceil() as i32 {
+            let lane = self.course.lane(row);
+            let (cause, depth) = match lane.kind {
+                Kind::Road => (Cause::Traffic, 0.65),
+                Kind::Track => (Cause::Train, 0.70),
+                _ => continue,
+            };
+            let entering = self
+                .hop
+                .is_some_and(|h| h.from.1 != h.to.1 && h.to.1 == row as f64);
+            // Once deflected at the lane boundary, the fox only moves
+            // away from it. Keep sweeping traffic in the takeoff lane.
+            if entering && self.stumble_at.is_some() {
+                continue;
+            }
+            let dx = lane.speed * dt as f64 / 1000.;
+            lane.visit(self.time, -2., 10., |b| {
+                let start = (self.x - b.x, self.y - row as f64);
+                let end = (x - b.x - dx, y - row as f64);
+                let half = (b.len / 2. + 0.25, depth);
+                let Some(t) = sweep(start, end, half) else {
+                    return;
+                };
+                // Only a crossing of the long edge with the two footprints
+                // already overlapping along the road is a side bump. A bumper
+                // arriving at the same instant wins, even in the other lane.
+                let along = start.0 + (end.0 - start.0) * t;
+                let contact = if entering && lane.kind == Kind::Road && along.abs() < half.0 - 1e-10
+                {
+                    Contact::Side
+                } else {
+                    Contact::Fatal(cause)
+                };
+                if first.is_none_or(|(old, kind)| {
+                    t < old - 1e-10 || ((t - old).abs() < 1e-10 && kind == Contact::Side)
+                }) {
+                    first = Some((t, contact))
+                }
+            });
+        }
+        first
+    }
     pub fn advance(&mut self, mut ms: u64) {
         while ms > 0 {
             match self.mode {
@@ -286,11 +360,7 @@ impl Game {
             }
             let before = self.time;
             let (mut x, y) = if let Some(h) = self.hop {
-                let t = (before + dt - h.start) as f64 / HOP as f64;
-                (
-                    h.from.0 + (h.to.0 - h.from.0) * t,
-                    h.from.1 + (h.to.1 - h.from.1) * t,
-                )
+                h.position(before + dt, self.stumble_at)
             } else {
                 let lane = self.course.lane(self.y as i32);
                 let speed = if lane.kind == Kind::Logs {
@@ -300,30 +370,15 @@ impl Game {
                 };
                 (self.x + speed * dt as f64 / 1000., self.y)
             };
-            let mut first = None;
-            for row in self.y.min(y).floor() as i32..=self.y.max(y).ceil() as i32 {
-                let lane = self.course.lane(row);
-                let (cause, depth) = match lane.kind {
-                    Kind::Road => (Cause::Traffic, 0.65),
-                    Kind::Track => (Cause::Train, 0.70),
-                    _ => continue,
-                };
-                let dx = lane.speed * dt as f64 / 1000.;
-                lane.visit(before, -2., 10., |b| {
-                    if let Some(t) = sweep(
-                        (self.x - b.x, self.y - row as f64),
-                        (x - b.x - dx, y - row as f64),
-                        (b.len / 2. + 0.25, depth),
-                    ) && first.is_none_or(|(old, _)| t < old)
-                    {
-                        first = Some((t, cause))
-                    }
-                });
-            }
-            if self.hop.is_none() && !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x) {
-                first = Some(((x.clamp(LEFT, RIGHT) - self.x) / (x - self.x), Cause::Drift))
-            }
-            if let Some((t, cause)) = first {
+            let first = if self.hop.is_none() && !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x) {
+                Some((
+                    (x.clamp(LEFT, RIGHT) - self.x) / (x - self.x),
+                    Contact::Fatal(Cause::Drift),
+                ))
+            } else {
+                self.vehicle_contact(x, y, dt)
+            };
+            if let Some((t, contact)) = first {
                 self.x += (x - self.x) * t;
                 self.y += (y - self.y) * t;
                 // A relative sweep can put an exact millisecond a few ulps
@@ -332,7 +387,14 @@ impl Game {
                 let elapsed = (dt as f64 * t - 1e-8).ceil() as u64;
                 self.time += elapsed;
                 ms -= elapsed;
-                self.lose(cause);
+                match contact {
+                    Contact::Side => {
+                        self.stumble_at = Some(self.time);
+                        self.cues.push(Cue::Bump);
+                        self.warn(before);
+                    }
+                    Contact::Fatal(cause) => self.lose(cause),
+                }
                 continue;
             }
             if self.hop.is_none() {
@@ -348,10 +410,11 @@ impl Game {
             }
             if self.mode == Mode::Play {
                 self.warn(before);
-                if self.time == self.ready
-                    && let Some(dir) = self.queued.take()
-                {
-                    self.command(dir)
+                if self.time == self.ready {
+                    self.stumble_at = None;
+                    if let Some(dir) = self.queued.take() {
+                        self.command(dir)
+                    }
                 }
             }
         }

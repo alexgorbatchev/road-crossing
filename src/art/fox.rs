@@ -127,6 +127,19 @@ impl Canvas<'_> {
             u += ((g.bump_until - g.time) as f64 / 14.).sin() * 2.
         }
         self.courier_model(g, (u, v), scale).draw(self);
+        if let Some(progress) = g.stumble_progress()
+            && progress < 0.8
+        {
+            // Short rays keep a side bump readable over traffic with sound off.
+            let t = progress / 0.8;
+            for angle in [-0.72_f64, 0., 0.72] {
+                let (dx, dy) = angle.sin_cos();
+                let point = |r| (u + r * dx, v - 21. - r * dy);
+                let ray = [point(17. + 11. * t), point(24. + 4. * t)];
+                self.line(&ray, 4. * (1. - t * t), INK);
+                self.line(&ray, 2.4 * (1. - t * t), GOLD);
+            }
+        }
     }
 
     pub(super) fn courier_model(&mut self, g: &Game, at: Point, scale: f64) -> Model {
@@ -187,19 +200,29 @@ fn draw_courier(m: &mut Model, g: &Game) {
     let t = g.time as f64 * 0.001;
     let lift = 2. * g.height();
     let breath = (t * 3.9).sin();
+    // Throw the shoulders back and spread the paws. Peak one third of
+    // the way through the recoil, then ease upright through the landing.
+    let recoil = g
+        .stumble_progress()
+        .map_or(0., |u| 6.75 * u * (1. - u).powi(2));
     let (angle, look, trail) = turn(g, t);
     let hips = Pose::new().yaw(angle);
-    let body = hips.at(0., 0., 0.19).tilt(0.21 * lift);
+    let body = hips
+        .at(0., 0., 0.19)
+        .tilt(0.21 * lift - 0.64 * recoil)
+        .roll(0.19 * recoil);
     let spine = body.at(0., 0., 0.135 + 0.012 * breath);
     // Tucked legs and opposite arm swing keep the paws clear of the pack.
     for side in [-1., 1.] {
-        let leg = hips.at(side * 0.104, 0., 0.18).tilt(side * lift * 0.83);
+        let leg = hips
+            .at(side * 0.104, 0., 0.18)
+            .tilt(side * lift * 0.83 - 0.52 * recoil);
         m.solid(leg.at(0., 0., -0.045), (0.137, 0.15, 0.17), 0.025, RUST);
         m.solid(leg.at(0., -0.042, -0.115), (0.158, 0.22, 0.132), 0.035, PAW);
         let arm = spine
             .at(side * 0.19, 0., 0.063)
             .tilt(-side * lift * 0.87 - 0.24)
-            .roll(-side * (0.15 + 0.45 * lift));
+            .roll(-side * (0.15 + 0.45 * lift + 0.81 * recoil));
         m.solid(arm.at(0., 0., -0.057), (0.102, 0.14, 0.176), 0.025, FUR);
         m.solid(arm.at(0., 0., -0.143), (0.109, 0.14, 0.088), 0.022, PAW);
     }
@@ -210,8 +233,8 @@ fn draw_courier(m: &mut Model, g: &Game) {
     let wag = (t * 4.4).sin();
     let tail = hips
         .at(0.048, 0.09, 0.18)
-        .yaw(-0.86 + 0.3 * wag + trail)
-        .tilt(-1.42 + lift * 0.35);
+        .yaw(-0.86 + 0.3 * wag + trail - 0.48 * recoil)
+        .tilt(-1.42 + lift * 0.35 - 0.33 * recoil);
     m.taper(
         tail.at(0., 0., 0.126),
         (0.119, 0.118, 0.26),
@@ -290,7 +313,7 @@ fn draw_courier(m: &mut Model, g: &Game) {
         };
         let ear = head
             .at(side * 0.19, 0.088, 0.127)
-            .roll(side * (0.15 + turn));
+            .roll(side * (0.15 + turn + 0.34 * recoil));
         m.taper(
             ear.at(0., 0., 0.105),
             (0.212, 0.153, 0.232),
@@ -319,7 +342,7 @@ fn draw_courier(m: &mut Model, g: &Game) {
             CREAM,
         );
         let eye = head.at(side * 0.151, -0.236, 0.016);
-        let closed = g.time % 2980 > 2875 && lift == 0.;
+        let closed = recoil > 0.55 || (g.time % 2980 > 2875 && lift == 0.);
         m.solid(
             eye,
             (0.088, 0.042, if closed { 0.017 } else { 0.112 }),

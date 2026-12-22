@@ -17,9 +17,10 @@
 # How It Works
 
 1. Start on grass and watch the lanes ahead. Your first valid gesture moves the fox.
-2. Land on a bank to wait, a log to ride the current or a stone to stay put. A hop over water is safe until landing. A vehicle can hit you in the air.
-3. Tap pause or press Back during a run. Resume gives you three seconds to read the frozen scene.
-4. On a loss, check the cause and final score. Tap **Retry** to start again.
+2. Hop into the side of a car or truck and the fox stumbles back without scoring. A bumper hit or any train hit ends the run, even in midair.
+3. Land on a bank to wait, a log to ride the current or a stone to stay put. A hop over water is safe until landing.
+4. Tap pause or press Back during a run. Resume gives you three seconds to read the frozen scene.
+5. On a loss, check the cause and final score. Tap **Retry** to start again.
 
 # How it Really Works
 

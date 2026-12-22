@@ -43,7 +43,7 @@ After a safe landing, ease the camera toward the highest row reached over 350 ms
 | Terrain | What to watch | Rule |
 | --- | --- | --- |
 | Grass or median | Trees, rocks and the next lane | Open tiles are safe. Solid scenery occupies one tile and blocks entry from any side. |
-| Road | Vehicle direction, length and gaps | Cars and trucks travel at a constant speed within a lane. Contact ends the run, including contact during a hop. |
+| Road | Vehicle direction, length and gaps | Jumping into the side of a car or truck sends the fox stumbling back. A bumper hit ends the run. |
 | River | Log ends, current and the next landing | Land on a log or a fixed stepping stone. Landing in open water or drifting beyond a side edge ends the run. |
 | Railway | Signal light, bell and train direction | Cross while clear. A warning signals an approaching train. Only contact with the train ends the run. |
 
@@ -52,6 +52,10 @@ After a safe landing, ease the camera toward the highest row reached over 350 ms
 Each road row carries one direction of traffic. Cars are 1.4 tiles long, trucks 2.6. Both are 0.8 tiles deep. Vehicles enter from beyond the visible edge and leave completely before recycling. They never reverse, overtake or appear inside the playable strip.
 
 Use a square player footprint 0.5 tiles on each side, centered on the ground position. Check the moving footprint against the entire vehicle body throughout each simulation step. Positive overlap on both axes is a hit. Touching edges alone is safe. Ignore shadows, lights, exhaust and overhanging decorations. Test the path between positions so a fast vehicle cannot skip through the player during a slow frame.
+
+Use the first contact to decide what happens. If the fox hops forward or backward into a side panel, the footprints already overlap along the road when the fox reaches the side. Play a short bump and reverse the hop back to the exact takeoff position. Keep the 200 ms arc, 67 ms recovery and normal input window. The fox earns no point. Check traffic throughout the return and check support again at landing, since a log can drift away.
+
+If a bumper reaches the fox first or the two meet at a corner at the same instant, end the run. A simultaneous hit in the takeoff lane also ends the run.
 
 For a lane moving at speed `v` in tiles per second, use a minimum bumper gap of `max(2.4, 0.5 + 0.7 × v)` tiles. Add a seeded random distance from 0 to 1.5 tiles to each gap. The time between successive front bumpers passing a fixed point equals the leading vehicle's length plus the gap, divided by speed.
 
@@ -69,7 +73,7 @@ Take off from the actual carried position. Once airborne, the character stops in
 
 ### Railways
 
-A striped signal stands beside each track outside the playable columns. The light flashes red, the rails glow, a directional arrow appears and a bell sounds 1.5 seconds before the train's nose reaches the strip. The train is 12 tiles long, 0.9 tile deep and travels at 12 tiles per second. Apply the same moving contact rule as road traffic.
+A striped signal stands beside each track outside the playable columns. The light flashes red, the rails glow, a directional arrow appears and a bell sounds 1.5 seconds before the train's nose reaches the strip. The train is 12 tiles long, 0.9 tile deep and travels at 12 tiles per second. Check continuous overlap as on a road. Any train hit ends the run, including a hop into the side.
 
 The red glow on the rails fades 250 ms before entry. Keep the signal and arrow visible until the tail clears the strip, 1.75 seconds after entry. Allow at least three seconds of clear track before the next warning on that row. A train can approach from either side, with the arrow matching the next approach.
 
@@ -120,6 +124,7 @@ Use original sounds. The recorded mix does not isolate individual effects. Start
 | --- | --- | --- |
 | Accepted move | One short rising note at takeoff. A queued move sounds only when launched. | Hop and shadow |
 | Blocked move | Quiet low tap instead of a hop | Brief bump |
+| Side of a car or truck | One low tap on contact, followed by the landing sound | Three gold marks as the fox recoils and lands back at takeoff |
 | Safe landing | Wood knock on a log, light click on a stone, soft step on land | Landing compression |
 | Traffic | Fade the nearest engine in within two rows and pan it across the lane | Moving vehicle |
 | Drifting toward the edge | One warning tick on entering the outer tile. Rearm after leaving it. | Outward arrow |
@@ -137,7 +142,8 @@ Give loss and warnings priority over movement and engine sounds. Stop loops on p
 - Time a normal lane across the full strip in levels 1 and 6. Expect 4.5 and 2 seconds. Check a four-tile gap in the fastest lane and verify the 373 ms start window.
 - Tap once, then hold. Confirm one move and no repeat. Swipe while landing and confirm at most one additional hop.
 - Try to enter a tree, move beyond the left edge and retreat three rows. Confirm each forbidden move leaves the score and position unchanged.
-- Cross a lane as a truck passes between rendered frames. A hit during the hop must count even if both endpoints are clear.
+- Hop into the side of a passing car, then repeat moving backward into a truck. Confirm the fox stumbles back, the score stays put and the next move works on the usual beat.
+- Cross a lane as a truck passes between rendered frames. A bumper hit during the hop must end the run even if both endpoints are clear.
 - Land exactly 0.1 tile inside a log, ride it and jump against the current. Repeat just outside the margin and confirm a splash.
 - Pause halfway through a train warning, wait longer than the warning and resume. The remaining warning time must survive the countdown.
 - Set a best, lose, retry, tie the record and relaunch. Confirm the best persists and the tie produces no new-record cue.

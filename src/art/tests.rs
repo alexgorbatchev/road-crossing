@@ -294,6 +294,53 @@ fn courier_depth_storage_stays_below_a_fifth_of_a_dense_buffer() {
 }
 
 #[test]
+fn a_side_bump_changes_the_fox_pose_until_recovery() {
+    let mut renderer = Renderer::default();
+    let pose = |renderer: &mut Renderer, g: &Game| {
+        let mut c = board(renderer);
+        // Align the feet so that only the pose can change the silhouette.
+        let model = c.courier_model(g, (180., 320.), 1.);
+        model.draw(&mut c);
+        c.surface
+    };
+    for dir in [Direction::Up, Direction::Down] {
+        let mut normal = Game::new(44, Default::default());
+        normal.y = if dir == Direction::Up { 0. } else { 2. };
+        normal.started = true;
+        normal.facing = dir;
+        let mut bumped = Game::new(44, Default::default());
+        bumped.y = normal.y;
+        bumped.started = true;
+        bumped.facing = dir;
+        bumped.course.place_car(1);
+        normal.command(dir);
+        bumped.command(dir);
+        for ms in [70, 130, 200, 267] {
+            normal.advance(ms - normal.time);
+            bumped.advance(ms - bumped.time);
+            let a = pose(&mut renderer, &normal);
+            let b = pose(&mut renderer, &bumped);
+            let moved = a
+                .pixels()
+                .iter()
+                .zip(b.pixels())
+                .filter(|(a, b)| a.alpha().abs_diff(b.alpha()) > 128)
+                .count();
+            if ms == 70 || ms == 267 {
+                assert!(a.data() == b.data(), "{dir:?} at {ms} ms");
+            } else {
+                assert!(moved > 50, "{dir:?} at {ms} ms: {moved} pixels");
+            }
+            let mut c = board(&mut renderer);
+            c.fox(&bumped);
+            let above_head = (c.project(bumped.x, bumped.y, bumped.height()).1 - 37.) as usize;
+            let rays = pixel_count(&c.surface.data()[..above_head * 360 * 4], GOLD);
+            assert_eq!(rays > 0, ms == 130, "{dir:?} at {ms} ms");
+        }
+    }
+}
+
+#[test]
 fn courier_changes_silhouette_with_facing_hop_and_landing() {
     let mut renderer = Renderer::default();
     let mut g = Game::new(44, Default::default());
