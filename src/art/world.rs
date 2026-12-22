@@ -1,6 +1,6 @@
 use super::*;
 use crate::course::{CLEAR, Kind, WARNING};
-use crate::game::Mode;
+use crate::game::{Cause, Mode};
 // Decor is stable when the camera moves. Avalanche neighbouring tile IDs
 // to avoid diagonal bands of identical trees and flowers.
 pub(super) fn scatter(seed: u32, tile: u32) -> u32 {
@@ -84,15 +84,7 @@ impl Canvas<'_> {
                     }
                 }
                 Kind::Track => self.sleepers(y),
-                Kind::Logs | Kind::Stones => {
-                    if !matches!(g.course.lane(row + 1).kind, Kind::Logs | Kind::Stones) {
-                        self.stripe(y + 0.434, 0., 0.133, 0x15688b);
-                        self.stripe(y + 0.379, 0., 0.044, 0x64d9d8);
-                    }
-                    if !matches!(g.course.lane(row - 1).kind, Kind::Logs | Kind::Stones) {
-                        self.stripe(y - 0.456, 0., 0.088, 0x7eebe0);
-                    }
-                }
+                Kind::Logs | Kind::Stones => self.shoreline(g, row),
             }
         }
         // Blooms and grass blades can extend past the far edge of a cell.
@@ -136,29 +128,7 @@ impl Canvas<'_> {
             let y = row as f64;
             match lane.kind {
                 Kind::Track => self.rails(y, lane.clock(g.time)),
-                Kind::Logs | Kind::Stones => {
-                    let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
-                    // Wrap the repeating water pattern outside either edge.
-                    let left = self.center_column(y) - 10.;
-                    for j in 0..28u32 {
-                        let n = scatter(hash, j);
-                        let x = ((n % 200) as f64 * 0.1
-                            + g.time as f64 * 0.001 * (lane.speed + 0.1)
-                            - 6.
-                            - left)
-                            .rem_euclid(20.)
-                            + left;
-                        let v = y - 0.45 + (n.rotate_left(10) % 90) as f64 * 0.01;
-                        self.tile(
-                            x,
-                            v,
-                            0.,
-                            0.14 + (n % 5) as f64 / 10.,
-                            0.06,
-                            if j % 3 == 0 { 0x66e4de } else { 0x167ba4 },
-                        );
-                    }
-                }
+                Kind::Logs | Kind::Stones => self.current(g, row, lane),
                 _ => {}
             }
         }
@@ -169,6 +139,11 @@ impl Canvas<'_> {
         let mut signals = Vec::new();
         let landing = g.water_landing();
         let impact = matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
+        let splash = match g.mode {
+            Mode::Impact(cause @ (Cause::Water | Cause::Drift), _) => Some(cause),
+            _ => None,
+        };
+        let rider_row = g.y.round() as i32;
         if g.bloody
             && let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode
         {
@@ -195,6 +170,17 @@ impl Canvas<'_> {
                     }
                 }
             }
+            // Spray can rise in front of the far bank. The floating
+            // supports and everything nearer must occlude the splash.
+            if row == rider_row
+                && let Some(cause) = splash
+            {
+                if g.bloody {
+                    self.bloody_splash(g, cause);
+                } else {
+                    self.fox(g);
+                }
+            }
             lane.visit(
                 g.time,
                 *columns.start() as f64,
@@ -210,11 +196,11 @@ impl Canvas<'_> {
                 let head = self.post(y, lane.speed, bank);
                 signals.push((head, y, lane.clock(g.time), lane.speed));
             }
-            if !impact && row == g.y.round() as i32 {
+            if !impact && row == rider_row {
                 self.fox(g);
             }
         }
-        if impact {
+        if impact && (splash.is_none() || g.bloody) {
             self.fox(g);
         }
         // A vehicle in the foreground can hide the foot of a post, but

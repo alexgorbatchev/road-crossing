@@ -26,21 +26,26 @@ impl Canvas<'_> {
                 if a < 0. {
                     continue;
                 }
-                let ring = |angle: f64, r: f64| {
-                    let dx = r * angle.cos();
-                    (u + dx, v + SLOPE * dx + 0.34 * r * angle.sin())
-                };
                 let front = 5. + 27. * a.sqrt();
                 let rear = front - 2.6 * (1. - a);
-                for j in 0..36 {
-                    let l = j as f64 * std::f64::consts::TAU / 36.;
-                    let r = l + std::f64::consts::TAU / 36.;
-                    self.polygon(
-                        &[ring(l, rear), ring(l, front), ring(r, front), ring(r, rear)],
-                        0xdaffff,
-                        (228. * fade) as u8,
-                    );
+                // Reverse the inner rim so the whole ring blends once,
+                // without seams where translucent segments would meet.
+                let mut path = PathBuilder::new();
+                for (radius, depth) in [(front, 0.26), (rear, -0.26)] {
+                    let rim = PathBuilder::from_circle(0., 0., radius as f32)
+                        .unwrap()
+                        .transform(Transform::from_row(
+                            1.,
+                            SLOPE as f32,
+                            0.,
+                            depth,
+                            u as f32,
+                            v as f32,
+                        ))
+                        .unwrap();
+                    path.push_path(&rim);
                 }
+                self.fill_owned(path.finish().unwrap(), 0xdaffff, (228. * fade) as u8);
             }
         }
         for i in 0..19 {
@@ -71,7 +76,10 @@ impl Canvas<'_> {
                     );
                 }
                 Cause::Water | Cause::Drift => {
-                    let y = y - (83. + velocity) * arc;
+                    // Land the spray in the same river row. Project the
+                    // horizontal spread along the current before adding lift.
+                    let depth = theta.sin() * r * 0.19;
+                    let y = v + (x - u) * SLOPE + depth - (83. + velocity) * arc;
                     self.circle(x, y, size, [0x84e8fb, 0x2cb9e2, 0xc2fbff][i % 3], 238);
                     self.circle(x - size * 0.26, y - size * 0.37, size * 0.43, 0xf6ffff, 242);
                 }

@@ -1049,6 +1049,118 @@ fn water_landing_moves_rider_and_one_deck_together() {
 }
 
 #[test]
+fn moving_current_leaves_the_shoreline_intact() {
+    let mut g = Game::new(1_797_870_711_069_136_844, Default::default());
+    g.course.prepare(15);
+    g.y = 15.;
+    let mut renderer = Renderer::default();
+    for time in [12540, 13440, 16300] {
+        g.time = time;
+        let frame = renderer.frame(&g, PHONE, 1080, 2342);
+        // Follow the unobstructed far shore to the left of the first
+        // stone. A drifting streak used to cut a moving hole in this line.
+        for x in 80..150 {
+            let y = 2342. * 0.665 + (x as f64 + 0.5 - 540.) * SLOPE - 3. * PITCH * 2.379;
+            let i = (y as usize * 1080 + x) * 4;
+            assert_eq!(&frame[i..i + 3], &[0xd8, 0xd9, 0x64], "x={x}, t={time}");
+        }
+    }
+}
+
+#[test]
+fn single_row_wakes_stay_between_both_banks_through_a_full_cycle() {
+    let mut g = fixed_scene(0, &[]);
+    g.course.place_logs(1);
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    let (u, v) = c.project(4., 1., 0.);
+    for time in (0..900).step_by(50) {
+        g.time = time;
+        c.time = time;
+        c.surface.data_mut().fill(0);
+        c.current(&g, 1, g.course.lane(1));
+        assert!(pixel_count(c.surface.data(), 0xaafaf0) > 0);
+        // Invert the screen-space slope. Allow a half-pixel of coverage
+        // on both axes at a filtered edge of the projected row.
+        let fringe = (1. + SLOPE) * 0.5;
+        for (i, p) in c.surface.pixels().iter().enumerate() {
+            if p.alpha() != 0 {
+                let dx = (i % 360) as f64 + 0.5 - u;
+                let dy = (i / 360) as f64 + 0.5 - v - dx * SLOPE;
+                assert!(
+                    dy >= -0.357 * PITCH - fringe && dy <= 0.412 * PITCH + fringe,
+                    "wake outside channel at {time} ms: {dy}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn splashes_stay_behind_the_log_stone_and_near_bank() {
+    use crate::game::IMPACT_MS;
+    // Compare the impact against the very same moving river with its
+    // splash expired. Check the opaque surfaces as well as open water.
+    let mut renderer = Renderer::default();
+    for kind in [Kind::Logs, Kind::Stones, Kind::Bank] {
+        let (mut g, cause, material) = match kind {
+            Kind::Logs | Kind::Stones => {
+                let mut g = fixed_scene(0, &[]);
+                let cap = if kind == Kind::Logs {
+                    g.course.place_logs(1);
+                    0xf4a75e
+                } else {
+                    g.course.place_stones(1);
+                    0xe6edd6
+                };
+                g.x = 5.;
+                g.command(Direction::Up);
+                g.advance(crate::course::HOP);
+                assert_eq!(g.mode, Mode::Impact(Cause::Water, IMPACT_MS));
+                (g, Cause::Water, cap)
+            }
+            _ => {
+                // The tree on the near bank covers the point where the
+                // current carries the rider out of the playable strip.
+                let mut g = Game::new(1_797_870_711_069_136_844, Default::default());
+                g.course.prepare(16);
+                g.x = crate::course::RIGHT;
+                g.y = 16.;
+                g.time = 18773;
+                (g, Cause::Drift, 0x57da8d)
+            }
+        };
+        let start = g.time;
+        for age in [100, 180, 330, 430] {
+            g.time = start + age;
+            g.mode = Mode::Impact(cause, 0);
+            let clear = renderer.render(&g, PHONE, 720, 1280);
+            g.mode = Mode::Impact(cause, IMPACT_MS - age);
+            let splash = renderer.frame(&g, PHONE, 720, 1280);
+            let mut surface = 0;
+            let mut covered = 0;
+            let mut visible = 0;
+            let opaque = (0xff000000_u32 | material).to_le_bytes();
+            for (a, b) in clear
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(splash.as_chunks::<4>().0)
+            {
+                if *a == opaque {
+                    surface += 1;
+                    covered += usize::from(a != b);
+                }
+                visible += usize::from(a != b);
+            }
+            assert!(surface > 100, "missing {kind:?}");
+            assert_eq!(covered, 0, "{kind:?} at {age} ms");
+            assert!(visible > 15, "missing splash at {age} ms for {kind:?}");
+        }
+    }
+}
+
+#[test]
 fn water_is_visible_around_the_bevels_of_the_first_stone() {
     // At the first river a rectangular shadow used to fill both
     // exposed corners on the near side of the stone in column zero.

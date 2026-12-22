@@ -30,7 +30,72 @@ pub(super) fn rider_lift(g: &Game) -> f64 {
     lift(g.course.lane(hit.row).kind, start) * (1. - flight as f64 / HOP as f64).powi(2)
 }
 
+const NEAR_RIM: f64 = 0.088;
+const FAR_RIM: f64 = 0.044;
+
+// Offsets from the row centre to the inside of each painted bank.
+// Adjacent river rows share the whole channel, with no rim between them.
+fn channel(g: &Game, row: i32) -> (f64, f64) {
+    let wet = |i| matches!(g.course.lane(i).kind, Kind::Logs | Kind::Stones);
+    let near = if wet(row - 1) { 0.5 } else { 0.5 - NEAR_RIM };
+    let far = if wet(row + 1) {
+        0.5
+    } else {
+        0.379 - FAR_RIM / 2.
+    };
+    (near, far)
+}
+
 impl Canvas<'_> {
+    pub(super) fn shoreline(&mut self, g: &Game, row: i32) {
+        let y = row as f64;
+        let (near, far) = channel(g, row);
+        if far < 0.5 {
+            self.stripe(y + 0.434, 0., 0.133, 0x15688b);
+            self.stripe(y + far + FAR_RIM / 2., 0., FAR_RIM, 0x64d9d8);
+        }
+        if near < 0.5 {
+            self.stripe(y - near - NEAR_RIM / 2., 0., NEAR_RIM, 0x7eebe0);
+        }
+    }
+
+    pub(super) fn current(&mut self, g: &Game, row: i32, lane: &Lane) {
+        let (near, far) = channel(g, row);
+        let y = row as f64;
+        let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
+        // Wrap outside either edge. Leave the half-thickness of the
+        // streak plus a small gap for the filtered edge of each bank.
+        let left = self.center_column(y) - 10.;
+        for j in 0..28u32 {
+            let n = world::scatter(hash, j);
+            let x =
+                ((n % 200) as f64 * 0.1 + g.time as f64 * 0.001 * (lane.speed + 0.1) - 6. - left)
+                    .rem_euclid(20.)
+                    + left;
+            let fraction = (n.rotate_left(10) % 90) as f64 / 90.;
+            let v = y - near + 0.05 + fraction * (near + far - 0.1);
+            self.tile(
+                x,
+                v,
+                0.,
+                0.14 + (n % 5) as f64 / 10.,
+                0.06,
+                if j % 3 == 0 { 0x66e4de } else { 0x167ba4 },
+            );
+        }
+        if lane.kind == Kind::Logs {
+            let columns = self.columns(y, 1.);
+            lane.visit(
+                g.time,
+                *columns.start() as f64,
+                *columns.end() as f64,
+                |b| {
+                    self.wake(b, y, lane.speed, near, far);
+                },
+            );
+        }
+    }
+
     pub(super) fn raft(&mut self, b: Body, row: i32, lane: &Lane, hit: Option<WaterLanding>) {
         let y = row as f64;
         let at = self.project(b.x, y, 0.);
@@ -44,7 +109,6 @@ impl Canvas<'_> {
                 Rect(-26., -25., 52., 43.),
             )
         } else {
-            self.wake(b, y, lane.speed);
             // The exact length keeps the cut ends aligned with the landing test.
             let asset = Asset::Log {
                 length: b.len.to_bits(),
@@ -77,17 +141,18 @@ impl Canvas<'_> {
         });
     }
 
-    fn wake(&mut self, b: Body, y: f64, speed: f64) {
+    fn wake(&mut self, b: Body, y: f64, speed: f64, near: f64, far: f64) {
         let x = b.x;
         let time = self.time;
         let dir = speed.signum();
         let end = b.len * 0.5;
-        for side in [-1., 1.] {
+        for (side, limit) in [(-1., near), (1., far)] {
+            let reach = (limit - 0.04).min(0.397);
             for i in 0..3 {
                 let t = ((time + 300 * i + (b.paint % 633) as u64) % 900) as f64 / 900.;
                 self.tile(
                     x - dir * (end + 0.532 * t),
-                    y + side * (0.215 + t * 0.182),
+                    y + side * (0.215 + t * (reach - 0.215)),
                     0.,
                     0.242 - 0.182 * t,
                     0.079 - 0.048 * t,
@@ -96,7 +161,7 @@ impl Canvas<'_> {
             }
             self.tile(
                 x + dir * (end - 0.303),
-                y + side * 0.377,
+                y + side * (reach - 0.02),
                 0.,
                 0.567,
                 0.049,

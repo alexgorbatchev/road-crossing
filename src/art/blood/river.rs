@@ -109,10 +109,33 @@ impl Canvas<'_> {
             let arc: [Point; 10] = std::array::from_fn(|n| {
                 let a = theta + n as f64 * 0.095;
                 let dx = radius * a.cos();
-                (x + dx, y + SLOPE * dx + 0.25 * radius * a.sin())
+                (x + dx, y + SLOPE * dx + 0.19 * radius * a.sin())
             });
             self.line(&arc, 3.5 * size, 0x47d9ed);
             self.line(&arc[..6], 1.5 * size, 0xd2ffff);
+        }
+    }
+    pub(in crate::art) fn bloody_splash(&mut self, g: &Game, cause: Cause) {
+        let hit = Hit::new(self, g, cause);
+        let (x, y) = hit.center();
+        let t = hit.age;
+        for i in 0..18 {
+            let phase = (t - 0.009 * i as f64) / 0.56;
+            if !(0.0..1.).contains(&phase) {
+                continue;
+            }
+            let angle = i as f64 * 2.4;
+            let dx = (12. + phase * 37.) * angle.sin();
+            let dz = 4. * phase * (1. - phase) * (17. + (i * 29 % 37) as f64);
+            let dy = dx * SLOPE + (4.5 + 3.5 * phase) * angle.cos() - dz;
+            self.circle(x + dx, y + dy, 3.6 * (1. - phase), 0x69eefe, 249);
+            self.circle(
+                x + dx - 0.45,
+                y + dy - 0.67,
+                1.28 * (1. - phase),
+                CREAM,
+                230,
+            );
         }
     }
     pub(super) fn river_attack(&mut self, g: &Game, hit: Hit) {
@@ -123,24 +146,6 @@ impl Canvas<'_> {
             return;
         }
         let size = ((0.99 - t) / 0.3).min(1.);
-        for i in 0..18 {
-            let phase = (t - 0.009 * i as f64) / 0.56;
-            if !(0.0..1.).contains(&phase) {
-                continue;
-            }
-            let angle = i as f64 * 2.4;
-            let dx = (12. + phase * 37.) * angle.sin();
-            let dz = 4. * phase * (1. - phase) * (17. + (i * 29 % 37) as f64);
-            let dy = dx * SLOPE + 12. * angle.cos() - dz;
-            self.circle(x + dx, y + dy, 3.6 * (1. - phase), 0x69eefe, 249);
-            self.circle(
-                x + dx - 0.45,
-                y + dy - 0.67,
-                1.28 * (1. - phase),
-                CREAM,
-                230,
-            );
-        }
         if drift {
             for i in 0..3 {
                 let a = t * 7. + i as f64 * TAU / 3.;
