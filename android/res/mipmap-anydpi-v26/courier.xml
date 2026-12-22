@@ -1,25 +1,19 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background>
+    <background android:drawable="@drawable/sky"/>
+    <foreground>
         <layer-list>
-            <!-- Continue the upper-right grass across the area above the road. -->
+            <!-- Continue the left edge of the scarf to the edge of the launcher mask. -->
             <item>
-                <inset android:drawable="@drawable/river_dash"
-                    android:insetLeft="-100%" android:insetRight="12%"
-                    android:insetTop="16%" android:insetBottom="-100%"/>
+                <inset android:drawable="@drawable/fox_leap"
+                    android:insetLeft="16.67%" android:insetRight="-250%"
+                    android:insetTop="22.33%" android:insetBottom="13%"/>
             </item>
-            <item android:drawable="@drawable/bank"/>
-            <!-- Extend the river to the edge on square launchers. -->
+            <!-- A square portrait inset from the mask keeps both ear tips visible. -->
             <item>
-                <inset android:drawable="@drawable/river_dash"
-                    android:insetLeft="-100%" android:insetRight="16%"
-                    android:insetTop="24.5%" android:insetBottom="11.5%"/>
+                <inset android:drawable="@drawable/fox_leap"
+                    android:insetLeft="18.67%" android:insetRight="16.67%"
+                    android:insetTop="22.33%" android:insetBottom="13%"/>
             </item>
         </layer-list>
-    </background>
-    <!-- Fit both vehicles inside a circular mask without changing the artwork's aspect ratio. -->
-    <foreground>
-        <inset android:drawable="@drawable/river_dash"
-            android:insetLeft="16.67%" android:insetRight="19.33%"
-            android:insetTop="24.5%" android:insetBottom="11.5%"/>
     </foreground>
 </adaptive-icon>
