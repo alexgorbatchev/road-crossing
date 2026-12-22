@@ -7,7 +7,7 @@ use std::io::{self, Write};
 fn main() -> io::Result<()> {
     let mut mixer = Mixer::default();
     let mut out = io::BufWriter::new(io::stdout().lock());
-    for ms in (0..9000).step_by(10) {
+    for ms in (0..14200).step_by(10) {
         let cue = match ms {
             120 => Bump.mask(),
             500 | 1180 | 1750 | 2350 | 4080 => Hop.mask(),
@@ -21,6 +21,10 @@ fn main() -> io::Result<()> {
             6800 => Loss(Cause::Train).mask(),
             7500 => Loss(Cause::Traffic).mask(),
             8240 => Loss(Cause::Water).mask(),
+            9000 => Gore(Cause::Traffic).mask(),
+            10300 => Gore(Cause::Train).mask(),
+            11600 => Gore(Cause::Water).mask(),
+            12900 => Gore(Cause::Drift).mask(),
             _ => 0,
         };
         let mut bed = Bed::default();

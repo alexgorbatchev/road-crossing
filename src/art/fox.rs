@@ -1,8 +1,16 @@
 use super::*;
 use crate::{
     course::Kind,
-    game::{Cause, Direction, Mode},
+    game::{Cause, Direction, IMPACT_MS, Mode},
 };
+
+const FUR: Color = 0xff7526;
+const LIGHT: Color = 0xff983c;
+const RUST: Color = 0xc44729;
+const PAW: Color = 0x472136;
+const BLACK: Color = 0x1c152a;
+const SCARF: Color = 0x32e2d4;
+const PACK: Color = 0x147d98;
 
 impl Canvas<'_> {
     fn impact(&mut self, (u, v): Point, cause: Cause, t: f64) {
@@ -101,12 +109,16 @@ impl Canvas<'_> {
         let mut scale = 1. - 0.13 * g.squash();
         let mut height = g.height() + floor;
         if let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode {
+            if g.bloody {
+                self.bloody_impact(g, cause);
+                return;
+            }
             let left = if let Mode::Impact(_, t) = g.mode {
                 t
             } else {
                 0
             };
-            let t = 1. - left as f64 / 500.;
+            let t = 1. - left as f64 / IMPACT_MS as f64;
             self.impact(self.project(x, y, 0.), cause, t);
             if cause != Cause::Traffic {
                 return;
@@ -191,16 +203,8 @@ fn turn(g: &Game, t: f64) -> (f64, f64, f64) {
 }
 
 fn draw_courier(m: &mut Model, g: &Game) {
-    const FUR: Color = 0xff7526;
-    const LIGHT: Color = 0xff983c;
-    const RUST: Color = 0xc44729;
-    const PAW: Color = 0x472136;
-    const BLACK: Color = 0x1c152a;
-    const SCARF: Color = 0x32e2d4;
-    const PACK: Color = 0x147d98;
     let t = g.time as f64 * 0.001;
     let lift = 2. * g.height();
-    let breath = (t * 3.9).sin();
     // Throw the shoulders back and spread the paws. Peak one third of
     // the way through the recoil, then ease upright through the landing.
     let recoil = g
@@ -208,6 +212,20 @@ fn draw_courier(m: &mut Model, g: &Game) {
         .map_or(0., |u| 6.75 * u * (1. - u).powi(2));
     let (angle, look, trail) = turn(g, t);
     let hips = Pose::new().yaw(angle);
+    draw_body(m, hips, g.time, lift, recoil, look, trail);
+}
+
+pub(super) fn draw_body(
+    m: &mut Model,
+    hips: Pose,
+    time: u64,
+    lift: f64,
+    recoil: f64,
+    look: f64,
+    trail: f64,
+) {
+    let t = time as f64 * 0.001;
+    let breath = (t * 3.9).sin();
     let body = hips
         .at(0., 0., 0.19)
         .tilt(0.21 * lift - 0.64 * recoil)
@@ -236,28 +254,7 @@ fn draw_courier(m: &mut Model, g: &Game) {
         .at(0.048, 0.09, 0.18)
         .yaw(-0.86 + 0.3 * wag + trail - 0.48 * recoil)
         .tilt(-1.42 + lift * 0.35 - 0.33 * recoil);
-    m.taper(
-        tail.at(0., 0., 0.126),
-        (0.119, 0.118, 0.26),
-        (0.19, 0.2),
-        0.04,
-        RUST,
-    );
-    let tuft = tail.at(0., 0., 0.203).tilt(0.62 + 0.18 * wag);
-    m.taper(
-        tuft.at(0., 0., 0.115),
-        (0.184, 0.19, 0.275),
-        (0.218, 0.201),
-        0.049,
-        FUR,
-    );
-    m.taper(
-        tuft.at(0., 0., 0.315).tilt(0.18),
-        (0.221, 0.20, 0.172),
-        (0.105, 0.11),
-        0.034,
-        CREAM,
-    );
+    draw_tail(m, tail, wag);
 
     m.solid(
         spine.at(0., 0.181, 0.008),
@@ -299,6 +296,42 @@ fn draw_courier(m: &mut Model, g: &Game) {
         .at(0., -0.035, 0.232)
         .yaw(look)
         .tilt(-0.24 + 0.19 * lift);
+    draw_head(m, head, time, lift, recoil, false);
+}
+
+pub(super) fn draw_tail(m: &mut Model, tail: Pose, wag: f64) {
+    m.taper(
+        tail.at(0., 0., 0.126),
+        (0.119, 0.118, 0.26),
+        (0.19, 0.2),
+        0.04,
+        RUST,
+    );
+    let tuft = tail.at(0., 0., 0.203).tilt(0.62 + 0.18 * wag);
+    m.taper(
+        tuft.at(0., 0., 0.115),
+        (0.184, 0.19, 0.275),
+        (0.218, 0.201),
+        0.049,
+        FUR,
+    );
+    m.taper(
+        tuft.at(0., 0., 0.315).tilt(0.18),
+        (0.221, 0.20, 0.172),
+        (0.105, 0.11),
+        0.034,
+        CREAM,
+    );
+}
+
+pub(super) fn draw_head(
+    m: &mut Model,
+    head: Pose,
+    time: u64,
+    lift: f64,
+    recoil: f64,
+    severed: bool,
+) {
     m.taper(head, (0.614, 0.479, 0.376), (0.557, 0.445), 0.069, FUR);
     m.solid(
         head.at(0., -0.054, -0.113),
@@ -307,7 +340,7 @@ fn draw_courier(m: &mut Model, g: &Game) {
         CREAM,
     );
     for side in [-1., 1.] {
-        let turn = if (g.time + 120 * (side > 0.) as u64) % 3900 < 180 {
+        let turn = if (time + 120 * (side > 0.) as u64) % 3900 < 180 {
             0.22
         } else {
             0.
@@ -343,7 +376,24 @@ fn draw_courier(m: &mut Model, g: &Game) {
             CREAM,
         );
         let eye = head.at(side * 0.151, -0.236, 0.016);
-        let closed = recoil > 0.55 || (g.time % 2980 > 2875 && lift == 0.);
+        if severed {
+            if side > 0. {
+                for angle in [-0.76, 0.76] {
+                    m.solid(eye.roll(angle), (0.035, 0.047, 0.15), 0.009, BLACK);
+                }
+            } else {
+                m.solid(eye, (0.128, 0.051, 0.125), 0.041, 0x580822);
+                m.solid(eye.at(0., -0.02, 0.), (0.088, 0.043, 0.078), 0.025, BLACK);
+                m.solid(
+                    eye.at(-0.016, -0.026, -0.096),
+                    (0.042, 0.035, 0.135),
+                    0.009,
+                    0xde0734,
+                );
+            }
+            continue;
+        }
+        let closed = recoil > 0.55 || (time % 2980 > 2875 && lift == 0.);
         m.solid(
             eye,
             (0.088, 0.042, if closed { 0.017 } else { 0.112 }),

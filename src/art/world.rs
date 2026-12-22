@@ -169,6 +169,11 @@ impl Canvas<'_> {
         let mut signals = Vec::new();
         let landing = g.water_landing();
         let impact = matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
+        if g.bloody
+            && let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode
+        {
+            self.spill(g, cause);
+        }
         for row in (first..=last).rev() {
             let y = row as f64;
             let lane = g.course.lane(row.max(0));

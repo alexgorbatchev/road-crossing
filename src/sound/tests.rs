@@ -16,8 +16,13 @@ fn each_cue_starts_promptly_is_distinct_and_fades_before_the_next_event() {
             rms(&sound[sound.len() - 48..]) < 0.005,
             "{cue:?} has a hard tail"
         );
-        assert!(sound.len() < RATE / 2);
-        assert!(sound.iter().all(|v| v.abs() < 1.));
+        let limit = if matches!(cue, Gore(_)) {
+            crate::game::BLOODY_MS
+        } else {
+            crate::game::IMPACT_MS
+        };
+        assert!(sound.len() < RATE * limit as usize / 1000);
+        assert!(sound.iter().all(|v| v.abs() < 1.), "{cue:?} clips");
         for other in &m.sounds[..i] {
             assert_ne!(sound[..480], other[..480]);
         }
@@ -108,4 +113,40 @@ fn ambience_follows_nearby_lanes_with_stereo_pan_and_train_tail_cutoff() {
     assert!(Bed::at(&g).rail < 1.);
     g.mode = Mode::Impact(Cause::Train, 200);
     assert_eq!(Bed::at(&g).packed(), 0);
+}
+
+#[test]
+fn bloody_impacts_preempt_gameplay_and_stop_on_focus_loss_or_mute() {
+    let bus = Bus::default();
+    let mut game = Game::new(2, Default::default());
+    let mut mixer = Mixer::default();
+    for cause in [Cause::Traffic, Cause::Train, Cause::Water, Cause::Drift] {
+        let sound = &mixer.sounds[Gore(cause).index()];
+        let burst = cause.burst_ms() as usize * RATE / 1000;
+        assert!(rms(&sound[burst..burst + RATE / 100]) > 0.1, "{cause:?}");
+        let mut out = [0.; 960];
+        game.mode = Mode::Impact(cause, crate::game::BLOODY_MS);
+        for muted in [true, false] {
+            game.cues = vec![Bell, Hop, Gore(cause)];
+            game.settings.muted = false;
+            bus.publish(&game);
+            bus.read(&mut mixer, &mut out);
+            assert!(rms(&out) > 0.01);
+            assert_eq!(mixer.cursors[Bell.index()], usize::MAX);
+            assert_eq!(mixer.cursors[Hop.index()], usize::MAX);
+            if muted {
+                game.settings.muted = true;
+                bus.publish(&game);
+            } else {
+                bus.silence();
+            }
+            bus.read(&mut mixer, &mut out);
+            assert_eq!(rms(&out), 0.);
+            game.cues.clear();
+            game.settings.muted = false;
+            bus.publish(&game);
+            bus.read(&mut mixer, &mut out);
+            assert_eq!(rms(&out), 0.);
+        }
+    }
 }

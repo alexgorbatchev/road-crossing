@@ -94,6 +94,7 @@ impl Session {
 pub enum Action {
     Move,
     Pause,
+    PauseHeader,
     Resume,
     Restart,
     Cancel,
@@ -117,6 +118,16 @@ impl Layout {
     pub fn menu_scale(self) -> f64 {
         (self.w / 440.).max(1.)
     }
+    pub fn menu_header(self) -> Rect {
+        let unit = self.menu_scale();
+        let width = (self.button(0).2 + self.w * 0.1).min(self.w * 340. / 360.);
+        Rect(
+            (self.w - width) * 0.5,
+            self.h * 0.5 - 113. * unit,
+            width,
+            65. * unit,
+        )
+    }
     pub fn button(self, i: usize) -> Rect {
         let scale = self.menu_scale();
         let w = (self.w - 72.).min(250. * scale);
@@ -136,6 +147,7 @@ impl Layout {
                     Move
                 }
             }
+            Mode::Pause if self.menu_header().contains(x, y) => PauseHeader,
             Mode::Pause | Mode::Confirm | Mode::Result(_) => {
                 let actions = match mode {
                     Mode::Confirm => [None, Cancel, Restart],
@@ -155,25 +167,28 @@ impl Layout {
 #[derive(Default)]
 struct Gesture {
     finger: Option<(Action, f64, f64, u64)>,
+    header_taps: u8,
 }
 impl Gesture {
     fn clear(&mut self) {
-        self.finger = Option::None
+        *self = Self::default()
     }
     fn touch(&mut self, g: &mut Game, l: Layout, phase: i32, x: f64, y: f64, t: u64) {
         if phase == 0 {
-            self.finger = Some((l.target(g.mode, x, y), x, y, t));
+            let action = l.target(g.mode, x, y);
+            if action != PauseHeader || self.finger.is_some() {
+                self.clear();
+            }
+            self.finger = Some((action, x, y, t));
+            return;
+        }
+        if !matches!(phase, 1 | 2) {
+            self.clear();
             return;
         }
         let Some((action, u, v, start)) = self.finger else {
             return;
         };
-        if phase != 2 {
-            self.clear()
-        }
-        if !matches!(phase, 1 | 2) {
-            return;
-        }
         let (dx, dy) = (x - u, y - v);
         if dx * dx + dy * dy >= 24. * 24. {
             self.clear();
@@ -190,9 +205,23 @@ impl Gesture {
                     Direction::Right
                 })
             }
-        } else if phase == 1 && (action == Move || action == l.target(g.mode, x, y)) {
+        } else if phase == 1 {
+            self.finger = Option::None;
+            if action != Move && action != l.target(g.mode, x, y) {
+                self.clear();
+                return;
+            }
+            let tap = t.saturating_sub(start) <= 250;
             match action {
-                Move if t.saturating_sub(start) <= 250 => g.command(Direction::Up),
+                Move if tap => g.command(Direction::Up),
+                PauseHeader if tap => {
+                    self.header_taps += 1;
+                    if self.header_taps == 5 {
+                        g.bloody = !g.bloody;
+                        self.clear();
+                    }
+                }
+                PauseHeader => self.clear(),
                 Pause => g.pause(),
                 Resume => g.resume(),
                 Sound => g.settings.muted = !g.settings.muted,

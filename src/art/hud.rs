@@ -4,6 +4,7 @@ use tiny_skia::{LineCap, LineJoin, Stroke};
 
 const MINT: Color = 0x76ebd0;
 const SHADOW: Color = 0x0d203b;
+const CHERRY: Color = 0xab1234;
 
 #[derive(PartialEq)]
 pub(super) struct Header {
@@ -12,6 +13,7 @@ pub(super) struct Header {
     best: i32,
     highlight: bool,
     playing: bool,
+    bloody: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -267,6 +269,7 @@ impl Canvas<'_> {
             best: g.settings.best,
             highlight: g.record_until > g.time,
             playing: g.mode == Mode::Play,
+            bloody: g.bloody,
         };
         // The header is stationary between landings. Compose its native
         // glyph outlines once, including their transparent curved edges.
@@ -293,7 +296,7 @@ impl Canvas<'_> {
             std::mem::swap(&mut layer_pixmap, &mut self.surface);
             self.numbers(g, pause.1);
             if key.playing {
-                self.pause_button(pause);
+                self.pause_button(pause, g.bloody);
             }
             std::mem::swap(&mut layer_pixmap, &mut self.surface);
             self.record = saved_record;
@@ -376,8 +379,8 @@ impl Canvas<'_> {
         self.label(181., y + 11., 8.5, 34., "BEST", ink);
         self.label(171.5, y + 27.5, 14., 63., &g.settings.best.to_string(), ink)
     }
-    fn pause_button(&mut self, pause: Rect) {
-        self.panel(pause, 12., INK);
+    fn pause_button(&mut self, pause: Rect, bloody: bool) {
+        self.panel(pause, 12., if bloody { CHERRY } else { INK });
         let mid = pause.0 + pause.2 / 2.;
         for i in [-4.6, 4.6] {
             self.rounded(
@@ -386,6 +389,53 @@ impl Canvas<'_> {
                 CREAM,
                 255,
             )
+        }
+    }
+    fn bloody_trim(&mut self, Rect(x, y, w, h): Rect) {
+        let mid = y + h * 0.49;
+        for cx in [x + 18., x + w - 18.] {
+            self.rounded(Rect(cx - 9., mid - 9., 18., 15.), 7., CREAM, 255);
+            for dx in [-3.6, 0., 3.6] {
+                self.rounded(Rect(cx + dx - 1.35, mid + 4., 2.7, 5.), 1., CREAM, 255);
+            }
+            for dx in [-3.7, 3.7] {
+                self.circle(cx + dx, mid - 0.8, 2.8, CHERRY, 255);
+            }
+            self.circle(cx, mid + 3.3, 1.15, CHERRY, 255);
+        }
+        // Let the drips flow into the gutter above the first control.
+        for (position, length, radius) in [
+            (0.075, 0.16, 3.5),
+            (0.13, 0.08, 2.5),
+            (0.27, 0.24, 4.2),
+            (0.61, 0.1, 3.),
+            (0.81, 0.2, 3.8),
+            (0.91, 0.09, 2.6),
+        ] {
+            let (cx, cy) = (x + w * position, y + h);
+            let end = cy + h * length;
+            let mut path = PathBuilder::new();
+            let (u, v, bottom, r) = (cx as f32, cy as f32, end as f32, radius as f32);
+            path.move_to(u - r * 2.5, v - 1.);
+            path.quad_to(u - r * 0.7, v, u - r, bottom - r);
+            path.cubic_to(
+                u - r,
+                bottom + r * 0.4,
+                u + r,
+                bottom + r * 0.4,
+                u + r,
+                bottom - r,
+            );
+            path.quad_to(u + r * 0.7, v, u + r * 2.5, v - 1.);
+            path.close();
+            self.fill_owned(path.finish().unwrap(), CHERRY, 255);
+            self.circle(
+                cx - radius * 0.35,
+                end - radius,
+                radius * 0.28,
+                0xff8272,
+                255,
+            );
         }
     }
     fn live(&mut self, g: &Game, pause: Rect, bottom: f64) {
@@ -446,10 +496,9 @@ impl Canvas<'_> {
             return;
         }
         let unit = self.scale * l.menu_scale();
-        let width = (l.button(0).2 * self.scale + 36.).min(340.);
-        let x = 180. - width * 0.5;
-        let y = m - 113. * unit;
+        let bar @ Rect(x, y, width, _) = self.logical(l.menu_header());
         let title = match g.mode {
+            Mode::Pause if g.bloody => "Bloody mode",
             Mode::Pause => "Paused",
             Mode::Confirm => "Restart?",
             Mode::Result(Cause::Drift) => "Swept away",
@@ -459,12 +508,17 @@ impl Canvas<'_> {
             _ => return,
         };
         self.panel(Rect(x, y, width, 279. * unit), 21., CREAM);
-        self.rounded(Rect(x, y, width, 65. * unit), 21., INK, 255);
-        self.rect(x, y + 37. * unit, width, 28. * unit, INK);
+        let color = if g.bloody { CHERRY } else { INK };
+        self.rounded(bar, 21., color, 255);
+        self.rect(x, y + 37. * unit, width, 28. * unit, color);
         self.label(180., y + 32. * unit, 22., width - 66., title, CREAM);
-        for x in [x + 15., x + width - 15.] {
-            self.circle(x, y + 33. * unit, 4.4, SHADOW, 255);
-            self.circle(x, y + 32. * unit, 3.4, GOLD, 255);
+        if g.bloody {
+            self.bloody_trim(bar);
+        } else {
+            for x in [x + 15., x + width - 15.] {
+                self.circle(x, y + 33. * unit, 4.4, SHADOW, 255);
+                self.circle(x, y + 32. * unit, 3.4, GOLD, 255);
+            }
         }
         match g.mode {
             Mode::Pause => {

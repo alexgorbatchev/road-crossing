@@ -191,3 +191,92 @@ fn buffered_down_swipes_return_to_the_start_without_farming_points() {
         assert_eq!((s.game.y, s.game.score), (row as f64, row.max(6)));
     }
 }
+
+fn header_taps(s: &mut Session, count: usize) {
+    for _ in 0..count {
+        tap(
+            s,
+            s.layout.w / 2.,
+            s.layout.h / 2. - 80. * s.layout.menu_scale(),
+        );
+    }
+}
+
+#[test]
+fn five_paused_header_taps_toggle_only_the_current_session() {
+    for width in [320., 400., 720.] {
+        let mut s = session();
+        s.layout.w = width;
+        s.game.settings.muted = true;
+        s.game.settings.best = 27;
+        s.game.command(Up);
+        s.advance(120);
+        s.handle(Event::Back);
+        header_taps(&mut s, 4);
+        assert!(!s.game.bloody);
+        header_taps(&mut s, 1);
+        assert!(s.game.bloody);
+        assert_eq!(
+            (s.game.mode, s.game.time, s.game.y),
+            (Mode::Pause, 120, 0.6)
+        );
+        assert!(s.game.cues.is_empty());
+        assert_eq!(s.game.settings.save(), "27 off\n");
+        s.handle(Event::Back);
+        s.advance(3080);
+        assert_eq!((s.game.score, s.game.y), (1, 1.));
+        let restart_y = s.layout.button(2).1 + 5.;
+        s.handle(Event::Back);
+        tap(&mut s, width / 2., restart_y);
+        header_taps(&mut s, 5);
+        assert!(s.game.bloody && s.game.mode == Mode::Confirm);
+        tap(&mut s, width / 2., restart_y);
+        assert!(s.game.bloody && s.game.mode == Mode::Play);
+        s.game.mode = Mode::Result(Cause::Drift);
+        header_taps(&mut s, 5);
+        tap(&mut s, width / 2., restart_y);
+        assert!(s.game.bloody && s.game.mode == Mode::Play);
+        assert!(!Game::new(47, s.game.settings).bloody);
+        s.handle(Event::Back);
+        header_taps(&mut s, 5);
+        assert!(!s.game.bloody);
+    }
+}
+
+#[test]
+fn interrupted_header_taps_never_count_toward_an_unlock() {
+    for interrupt in 0..8 {
+        let mut s = session();
+        s.handle(Event::Back);
+        header_taps(&mut s, 4);
+        match interrupt {
+            0 => tap(&mut s, 15., 280.),
+            1 => tap(&mut s, 200., 420.),
+            2 => {
+                s.handle(Event::Back);
+                s.handle(Event::Back);
+            }
+            3 => {
+                s.handle(Event::Focus(false));
+                s.handle(Event::Focus(true));
+            }
+            4..=6 => {
+                point(&mut s, 0, 200., 280., 0);
+                match interrupt {
+                    4 => point(&mut s, 3, 200., 280., 45),
+                    5 => point(&mut s, 2, 224., 280., 45),
+                    _ => point(&mut s, 1, 200., 280., 251),
+                }
+                point(&mut s, 1, 200., 280., 80);
+            }
+            _ => {
+                point(&mut s, 0, 200., 310., 0);
+                point(&mut s, 1, 200., 314., 80);
+            }
+        }
+        header_taps(&mut s, 4);
+        assert!(!s.game.bloody, "interruption {interrupt}");
+        header_taps(&mut s, 1);
+        assert!(s.game.bloody, "interruption {interrupt}");
+    }
+}

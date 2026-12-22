@@ -33,6 +33,14 @@ impl Pose {
             ..self
         }
     }
+    pub fn scaled(self, size: f64) -> Self {
+        Self {
+            right: self.right * size,
+            back: self.back * size,
+            up: self.up * size,
+            ..self
+        }
+    }
     pub fn yaw(self, angle: f64) -> Self {
         let (s, c) = angle.sin_cos();
         Self {

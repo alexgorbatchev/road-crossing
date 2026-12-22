@@ -275,6 +275,18 @@ pub(super) fn raster_prepared_polygon_band(
 
 impl Canvas<'_> {
     pub(super) fn polygon(&mut self, points: &[Point], color: Color, alpha: u8) {
+        // The fast terrain rasterizer has eight edge slots. Larger outlines
+        // such as splashes can also be concave, so use a winding fill.
+        if points.len() > 8 {
+            let mut path = PathBuilder::new();
+            path.move_to(points[0].0 as f32, points[0].1 as f32);
+            for &(x, y) in &points[1..] {
+                path.line_to(x as f32, y as f32);
+            }
+            path.close();
+            self.fill_owned(path.finish().unwrap(), color, alpha);
+            return;
+        }
         if let Some(list) = &mut self.record {
             list.push_polygon(points, color, alpha, self.ratio);
             return;

@@ -90,9 +90,15 @@ On an isolated emulator, pause a run and change the simulated display cutout in 
 4. Capture a splash, traffic impact and train impact. Check the result after 500 ms. Retry with a fresh touch. Tie a saved best, then start a new process and verify the record. Cancel and confirm a restart separately.
 5. Play once muted, then relaunch. Check the sound setting, score and visible arrows. Restore sound and change Android's media volume. Record the device audio together with video for the timing checks.
 
+### Optional bloody mode
+
+Pause before the first hop. Compare the unchanged view after four taps on the heading with the red heading after the fifth. Tap five more times to restore the original menu. Break a four-tap sequence with a swipe, a long press, a touch outside the heading and a focus change in separate trials. One more tap should have no effect.
+
+Enable the mode and resume. Check the red pause button and the normal side bump. Capture a fatal bumper hit, a train, a missed landing and a log drifting out of play. Check the direction of travel, the two different river animations, the sound of each hit and the 1.2 s delay before Retry. Keep a finger down across the transition. Only a fresh tap should retry. Check a muted run, retry and restart, then close the app process and launch again. The original menu should return with the saved best and sound setting.
+
 ## Listen to the cues
 
-Render nine seconds of the production stereo mixer without a device. This example needs FFmpeg.
+Render 14.2 seconds of the production stereo mixer without a device. This example needs FFmpeg.
 
 ```sh
 mkdir -p .state
@@ -100,6 +106,6 @@ cargo run --locked --release --example listen | \
   ffmpeg -f f32le -ar 48000 -ac 2 -i - .state/listen.wav
 ```
 
-The sample starts with a bump. Listen for takeoff, the record chime, wood, stone and grass landings, passing traffic, water, the drift tick and the double bell. A train passes before the three distinct impacts.
+The sample starts with a bump. Listen for takeoff, the record chime, wood, stone and grass landings, passing traffic, water, the drift tick and the double bell. A train passes before the three default impacts. At 9.0 seconds the four optional effects begin in order of traffic, train, missed landing and drift.
 
 Compare the recording's first hop and warning onsets against the visible events using the audio and video timestamps. Check the quieter landing sounds under the engine and the bell over simultaneous hops. Inspect both channels for clipping. Pause and mute should leave silence, with no backlog of sounds after the countdown. The Android stream starts with two bursts of buffering and grows by one burst on an underrun. A one-burst test produced underruns on the emulator. Digital capture measures the mixed stream. Speaker latency and acoustic balance require a physical device.

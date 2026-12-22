@@ -10,6 +10,7 @@ pub enum Cue {
     Tick,
     Bell,
     Loss(Cause),
+    Gore(Cause),
 }
 
 use crate::{
@@ -17,10 +18,13 @@ use crate::{
     game::{Game, Mode},
 };
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    LazyLock,
+    atomic::{AtomicU32, Ordering},
+};
 pub const RATE: usize = 48000;
 use Cue::*;
-const CUES: [Cue; 11] = [
+const CUES: [Cue; 15] = [
     Hop,
     Bump,
     Step,
@@ -32,6 +36,10 @@ const CUES: [Cue; 11] = [
     Loss(Cause::Traffic),
     Loss(Cause::Water),
     Loss(Cause::Train),
+    Gore(Cause::Traffic),
+    Gore(Cause::Train),
+    Gore(Cause::Water),
+    Gore(Cause::Drift),
 ];
 
 impl Cue {
@@ -48,6 +56,10 @@ impl Cue {
             Loss(Cause::Traffic) => 8,
             Loss(Cause::Water | Cause::Drift) => 9,
             Loss(Cause::Train) => 10,
+            Gore(Cause::Traffic) => 11,
+            Gore(Cause::Train) => 12,
+            Gore(Cause::Water) => 13,
+            Gore(Cause::Drift) => 14,
         }
     }
     pub fn mask(self) -> u32 {
@@ -69,10 +81,85 @@ fn pluck(t: f32, hz: f32, decay: f32) -> f32 {
     }
     (t * 600.).min(1.) * (-t * decay).exp() * (sine(t * hz) + 0.25 * sine(t * hz * 2.01))
 }
+
+fn spatter(cause: Cause, t: f32, white: f32, low: f32, bass: f32) -> f32 {
+    let wet = |d: f32, hz: f32, sweep: f32| {
+        if !(0.0..0.15).contains(&d) {
+            return 0.;
+        }
+        let phase = hz * d + sweep * d * d;
+        (sine(phase) + 0.23 * sine(phase * 1.96) + low) * (d * 500.).min(1.) * (-36. * d).exp()
+    };
+    let crack = |d: f32| {
+        if d < 0. {
+            return 0.;
+        }
+        (0.36 * white + 0.35 * low + 0.21 * sine(970. * d)) * (-116. * d).exp()
+            + 0.31 * pluck(d, 172., 46.)
+    };
+    let d = t - cause.burst_ms() as f32 / 1000.;
+    let lead = match cause {
+        Cause::Traffic => {
+            let slam = sine(61. * t + 2.8 * (1. - (-55. * t).exp()));
+            (0.49 * slam + 0.31 * low) * (-17. * t).exp()
+                + 0.51 * crack(d - 0.037)
+                + 0.21 * wet(d - 0.55, 305., -1280.)
+        }
+        Cause::Train => {
+            0.22 * pluck(t, 103., 6.)
+                + 0.18 * pluck(t, 691., 9.)
+                + 0.14 * pluck(t, 1177., 15.)
+                + 0.28 * (white - low) * (-12. * t).exp()
+                + 0.55 * crack(d - 0.107)
+                + 0.32 * crack(d - 0.223)
+                + 0.14 * pluck(d - 0.5, 326., 18.)
+        }
+        Cause::Water => {
+            (0.56 * low + 1.3 * bass) * (-8. * t).exp()
+                + 0.19 * wet(t - 0.05, 186., 1910.)
+                + 0.18 * wet(t - 0.126, 334., 1350.)
+                + 0.73 * crack(d - 0.024)
+                + 0.16 * wet(d - 0.52, 500., 1830.)
+        }
+        Cause::Drift => {
+            // A descending gurgle winds up to the instant the vortex closes.
+            let swirl = (1. + 0.44 * sine(13. * t)) * (0.32 * low + 0.85 * bass);
+            (swirl + 0.15 * sine(64. * t + 76. * (1. - (-4.75 * t).exp()))) * (-2.1 * t).exp()
+                + 0.21 * wet(t - 0.095, 363., -1860.)
+                + 0.15 * wet(t - 0.18, 242., -950.)
+                + 0.14 * wet(d - 0.44, 273., 2230.)
+        }
+    };
+    if d < 0. {
+        return lead;
+    }
+    let mut burst = 0.82 * crack(d) + (0.38 * low + 0.85 * bass) * (-9. * d).exp();
+    for (at, pitch, sweep, volume) in [
+        (0.007, 148., -545., 0.24),
+        (0.048, 230., 2350., 0.18),
+        (0.089, 185., -800., 0.20),
+        (0.135, 421., -1130., 0.14),
+        (0.20, 335., 1500., 0.13),
+        (0.295, 213., -860., 0.12),
+        (0.38, 442., 2420., 0.11),
+        (0.61, 366., 1140., 0.095),
+    ] {
+        burst += volume * wet(d - at, pitch, sweep);
+    }
+    lead + if cause == Cause::Train {
+        0.65 * burst
+    } else {
+        burst
+    }
+}
 // Build samples outside the realtime callback. All partials, envelopes and
 // noise colours are generated here, without samples from outside the game.
 fn synth(cue: Cue) -> Vec<f32> {
-    let length = [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()] * RATE / 1000;
+    let ms = match cue {
+        Gore(_) => 1100,
+        _ => [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()],
+    };
+    let length = ms * RATE / 1000;
     let mut seed = 0xc0ffeec5;
     let mut low = 0.;
     let mut bass = 0.;
@@ -83,6 +170,7 @@ fn synth(cue: Cue) -> Vec<f32> {
             low += 0.21 * (white - low);
             bass += 0.032 * (low - bass);
             let value = match cue {
+                Gore(cause) => spatter(cause, t, white, low, bass),
                 Hop => {
                     let phase = 392. * t + 1390. * t * t;
                     0.26 * (sine(phase) + 0.22 * sine(phase * 2.) + 0.07 * sine(phase * 3.))
@@ -245,7 +333,7 @@ impl Bus {
 }
 
 pub struct Mixer {
-    sounds: [Vec<f32>; CUES.len()],
+    sounds: &'static [Vec<f32>; CUES.len()],
     cursors: [usize; CUES.len()],
     bed: Bed,
     noise: u32,
@@ -256,8 +344,9 @@ pub struct Mixer {
 }
 impl Default for Mixer {
     fn default() -> Self {
+        static SAMPLES: LazyLock<[Vec<f32>; CUES.len()]> = LazyLock::new(|| CUES.map(synth));
         Self {
-            sounds: CUES.map(synth),
+            sounds: &SAMPLES,
             cursors: [usize::MAX; CUES.len()],
             bed: Bed::default(),
             noise: 17483,
@@ -275,7 +364,8 @@ impl Mixer {
         self.duck = 1.
     }
     pub fn render(&mut self, bits: u32, target: Bed, out: &mut [f32]) {
-        let loss = bits & 0x700 != 0;
+        const LOSS_MASK: u32 = (1 << CUES.len()) - (1 << 8);
+        let loss = bits & LOSS_MASK != 0;
         if loss {
             self.reset()
         }

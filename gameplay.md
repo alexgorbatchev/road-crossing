@@ -112,7 +112,13 @@ Resolve movement and consequences in time order. When events coincide, check veh
 
 Show the current score, level and personal best over the upper edge of the playfield. Award no bonus for speed, waiting or reaching a level boundary. Start with a best of zero on a fresh install. Whenever the score exceeds the saved best, update the display and persist the larger value locally. A tie preserves the record. Compare the final score with the best at the start of the run to decide whether to show **New best**. No account or network is required.
 
-On loss, stop accepting moves, clear pending input and play one short effect at the impact point. Use a splash for water, a brief squash and scattered particles for traffic and a burst of dust for a train. Keep the surrounding traffic moving during the loss effect. Freeze the score and disable further collisions. After 500 ms, show the cause, final score, best and **Retry**. Require a fresh touch on Retry so the losing gesture cannot restart the game. Retry returns to the starting bank with a new course, zero score and the saved best intact.
+When a run ends, stop accepting moves, clear pending input and play one short effect at the impact point. By default, use a splash for water, a brief squash and scattered particles for traffic and a burst of dust for a train. Keep the surrounding traffic moving during the loss effect. Freeze the score and disable further collisions. After 500 ms, show the cause, final score, best and **Retry**. Require a fresh touch on Retry so the losing gesture cannot restart the game. Retry returns to the starting bank with a new course, zero score and the saved best intact.
+
+### Optional bloody mode
+
+Tap the **Paused** heading five consecutive times to switch modes. Use the normal tap thresholds. A different touch, cancelled gesture, swipe, long press, focus change or leaving the pause screen breaks the sequence. The fifth tap turns the heading red and labels it **Bloody mode**. Five more taps on that heading turn it off. The pause button stays red during play. Keep this choice across retries and restarts of a run. Start each new app process with the mode off.
+
+Keep movement, collisions, side bumps, scoring and the sound setting unchanged. On a fatal hit, freeze player input and score as usual. Give the animation 1.2 seconds before showing the result so the debris has time to fall. A bumper scatters the courier and pack. A train sends bones and sparks along the track. Missing a landing triggers a single bite, while drifting off a log attracts a school of fish. Synchronize the sound and spray at 65, 20, 250 and 340 ms respectively. Require a fresh touch on **Retry** in both modes.
 
 ## Pause, interruptions and sound
 

@@ -1287,3 +1287,58 @@ fn signal_edge_keeps_its_subpixel_coverage_at_full_resolution() {
     let ix = (1486 * 1080 + 837) * 4;
     assert_eq!(&image[ix..ix + 8], &[112, 137, 99, 255, 118, 102, 76, 255]);
 }
+
+#[test]
+fn bloody_impacts_render_at_contact_through_retry_without_leaking_between_runs() {
+    use crate::game::BLOODY_MS;
+    let mut renderer = Renderer::default();
+    let mut shots = vec![];
+    for (cause, speed, x) in [
+        (Cause::Traffic, 5., 4.),
+        (Cause::Train, -12., 3.),
+        (Cause::Water, 0., 4.),
+        (Cause::Drift, -0.9, -0.5),
+        (Cause::Drift, 0.9, 8.5),
+    ] {
+        let mut g = Game::new(7, Default::default());
+        g.x = x;
+        g.started = true;
+        g.bloody = true;
+        g.impact_speed = speed;
+        let burst = cause.burst_ms();
+        for age in [
+            0,
+            burst / 2,
+            burst,
+            burst + 1,
+            burst + 140,
+            burst + 325,
+            812,
+            960,
+            1199,
+            1200,
+        ] {
+            g.mode = Mode::Impact(cause, BLOODY_MS);
+            g.time = 4000;
+            g.advance(age);
+            let shot = renderer.frame(&g, PHONE, 360, 640);
+            if age == burst + 140 {
+                assert!(pixel_count(shot, 0xff292e) > 30, "no spray for {cause:?}");
+                assert!(shots.iter().all(|old: &Vec<u8>| old.as_slice() != shot));
+                shots.push(shot.to_vec());
+            }
+            if age == 1200 {
+                assert_eq!(g.mode, Mode::Result(cause));
+                assert!(pixel_count(shot, 0xab1234) > 4000);
+            }
+        }
+        g.retry();
+        let fresh = renderer.frame(&g, PHONE, 360, 640);
+        assert!(pixel_count(fresh, 0xab1234) > 500);
+        assert!(fresh == Renderer::default().render(&g, PHONE, 360, 640));
+        g.bloody = false;
+        let normal = renderer.frame(&g, PHONE, 360, 640);
+        assert!(normal == Renderer::default().render(&g, PHONE, 360, 640));
+        assert_eq!(pixel_count(normal, 0xab1234), 0);
+    }
+}

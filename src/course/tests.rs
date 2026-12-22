@@ -633,3 +633,36 @@ fn retreating_past_an_old_track_brings_its_warning_back_into_range() {
     g.advance(33);
     assert_eq!(g.cues.last(), Some(&Cue::Bell));
 }
+
+#[test]
+fn bloody_mode_preserves_car_side_bumps_and_uses_the_actual_collision_lane() {
+    use crate::game::BLOODY_MS;
+    for speed in [-5., 5.] {
+        let mut safe = one_lane(lane(Road, speed, &[4.], 1.4));
+        safe.bloody = true;
+        safe.command(Up);
+        safe.advance(HOP);
+        assert_eq!((safe.mode, safe.y), (Mode::Play, 0.));
+        assert!(safe.cues.contains(&Cue::Bump));
+
+        let x = 4. - speed * (0.95 / 5. + 0.07);
+        let mut g = one_lane(lane(Road, speed, &[x], 1.4));
+        g.bloody = true;
+        g.command(Up);
+        g.advance(71);
+        assert_eq!(g.mode, Mode::Impact(Cause::Traffic, BLOODY_MS - 1));
+        assert!(g.y < 0.5);
+        assert_eq!(g.impact_speed, speed);
+        assert_eq!(g.cues, [Cue::Gore(Cause::Traffic)]);
+        g.command(Up);
+        g.advance(BLOODY_MS - 2);
+        assert_eq!(g.mode, Mode::Impact(Cause::Traffic, 1));
+        g.advance(5000);
+        assert_eq!(
+            (g.mode, g.time, g.score),
+            (Mode::Result(Cause::Traffic), 70 + BLOODY_MS, 0)
+        );
+        g.retry();
+        assert!(g.bloody && g.impact_speed == 0. && g.cues.is_empty());
+    }
+}

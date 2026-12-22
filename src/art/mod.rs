@@ -1,6 +1,7 @@
 //! The view is 360 design units wide. Only the projection uses design units.
 //! Paths, lettering and model samples all resolve in physical device pixels.
 mod bank;
+mod blood;
 mod fox;
 mod ground;
 mod hud;

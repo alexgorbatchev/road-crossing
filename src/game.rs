@@ -16,6 +16,19 @@ pub enum Cause {
     Train,
     Drift,
 }
+pub(crate) const IMPACT_MS: u64 = 500;
+pub(crate) const BLOODY_MS: u64 = 1200;
+impl Cause {
+    /// The sound and the debris use the same contact, bite or suction beat.
+    pub(crate) fn burst_ms(self) -> u64 {
+        match self {
+            Self::Traffic => 65,
+            Self::Train => 20,
+            Self::Water => 250,
+            Self::Drift => 340,
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Play,
@@ -53,7 +66,7 @@ impl Hop {
 #[derive(Clone, Copy, PartialEq)]
 enum Contact {
     Side,
-    Fatal(Cause),
+    Fatal(Cause, f64),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -86,6 +99,8 @@ pub struct Game {
     pub score: i32,
     pub initial_best: i32,
     pub settings: Settings,
+    pub bloody: bool,
+    pub(crate) impact_speed: f64,
     pub mode: Mode,
     pub facing: Direction,
     pub started: bool,
@@ -121,6 +136,8 @@ impl Game {
             score: 0,
             initial_best: settings.best,
             settings,
+            bloody: false,
+            impact_speed: 0.,
             mode: Mode::Play,
             facing: Direction::Up,
             started: false,
@@ -142,7 +159,10 @@ impl Game {
     pub fn retry(&mut self) {
         let mut seeds = Random(self.seed);
         let seed = seeds.next_u32() as u64 | (seeds.next_u32() as u64) << 32;
-        *self = Self::new(seed, self.settings)
+        *self = Self {
+            bloody: self.bloody,
+            ..Self::new(seed, self.settings)
+        }
     }
     pub fn pause(&mut self) {
         if matches!(self.mode, Mode::Play | Mode::Countdown(_)) {
@@ -231,21 +251,29 @@ impl Game {
         self.ready = self.time + STEP;
         self.cues.push(Cue::Hop);
     }
-    fn lose(&mut self, cause: Cause) {
+    fn lose(&mut self, cause: Cause, speed: f64) {
         self.hop = None;
         self.stumble_at = None;
         self.edge = 0;
         self.queued = None;
-        self.mode = Mode::Impact(cause, 500);
+        // A mid-hop hit can belong to either lane, even the one further
+        // away from the fox's centre. Retain the actual collider's motion.
+        self.impact_speed = speed;
+        let (duration, cue) = if self.bloody {
+            (BLOODY_MS, Cue::Gore(cause))
+        } else {
+            (IMPACT_MS, Cue::Loss(cause))
+        };
+        self.mode = Mode::Impact(cause, duration);
         self.cues.clear();
-        self.cues.push(Cue::Loss(cause));
+        self.cues.push(cue);
     }
     fn touchdown(&mut self) {
         let row = self.y as i32;
         let lane = self.course.lane(row);
         if matches!(lane.kind, Kind::Logs | Kind::Stones) {
             if !lane.supports(self.time, self.x) {
-                self.lose(Cause::Water);
+                self.lose(Cause::Water, lane.speed);
                 return;
             }
             self.water_landing = Some(WaterLanding {
@@ -345,7 +373,7 @@ impl Game {
                 {
                     Contact::Side
                 } else {
-                    Contact::Fatal(cause)
+                    Contact::Fatal(cause, lane.speed)
                 };
                 if first.is_none_or(|(old, kind)| {
                     t < old - 1e-10 || ((t - old).abs() < 1e-10 && kind == Contact::Side)
@@ -401,7 +429,7 @@ impl Game {
             let first = if self.hop.is_none() && !(LEFT - 1e-10..=RIGHT + 1e-10).contains(&x) {
                 Some((
                     (x.clamp(LEFT, RIGHT) - self.x) / (x - self.x),
-                    Contact::Fatal(Cause::Drift),
+                    Contact::Fatal(Cause::Drift, self.course.lane(self.y as i32).speed),
                 ))
             } else {
                 self.vehicle_contact(x, y, dt)
@@ -421,7 +449,7 @@ impl Game {
                         self.cues.push(Cue::Bump);
                         self.warn(before);
                     }
-                    Contact::Fatal(cause) => self.lose(cause),
+                    Contact::Fatal(cause, speed) => self.lose(cause, speed),
                 }
                 continue;
             }
