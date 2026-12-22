@@ -1,5 +1,13 @@
 `Road Crossing` is a single-player Android game for quick, one-handed runs. Guide a fox courier across traffic, rivers and railways and try to beat your best score. The game began as a hackweek challenge at an SF AI meetup.
 
+**[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.0.0/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.0.0](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.0.0)
+
+<p>
+  <a href="docs/screenshots/traffic.png"><img src="docs/screenshots/traffic.png" width="32%" alt="The fox waits on the grass as cars and vans pass on the first road"></a>
+  <a href="docs/screenshots/river.png"><img src="docs/screenshots/river.png" width="32%" alt="The fox crosses a river with moving logs and stepping stones in level 2"></a>
+  <a href="docs/screenshots/train.png"><img src="docs/screenshots/train.png" width="32%" alt="The fox waits at a red signal as a train approaches from the right in level 3"></a>
+</p>
+
 # What It Does
 
 - **Play anywhere on the field.** Tap to hop forward or swipe in any of four directions. Keep your thumb away from the next hazard.
@@ -23,20 +31,22 @@
 # Prerequisites
 
 - An ARM64 Android device or an x86_64 [Android emulator](https://developer.android.com/studio/run/emulator) with Android 8.0 or later and OpenGL ES 3.0 support.
-- A matching APK and [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) for installation over USB or on an emulator. See the [build and playtest guide](docs/playtest.md) to produce the APK.
+- [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) only if you install over USB or on an emulator.
 
 # Installation
 
-Set `SERIAL` to the device ID shown by `adb devices`. For an ARM64 phone with USB debugging enabled, run
+On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.0.0/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
+
+For USB installation, enable USB debugging and set `SERIAL` to the device ID shown by `adb devices`. From the download directory, run
 
 ```sh
-adb -s "$SERIAL" install -r dist/road-crossing-arm64-v8a.apk
+adb -s "$SERIAL" install -r road-crossing-arm64-v8a.apk
 ```
 
-For an x86_64 emulator, use
+For an emulator, [download the x86_64 APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.0.0/road-crossing-x86_64.apk) and use the emulator's serial number.
 
 ```sh
-adb -s "$SERIAL" install -r dist/road-crossing-x86_64.apk
+adb -s "$SERIAL" install -r road-crossing-x86_64.apk
 ```
 
 # Quick Start
