@@ -1,45 +1,16 @@
 //! Compact, subpixel-positioned copies of pre-rendered rigid solids.
-//! Column maps are computed once per figure and shared by disjoint bands.
+//! Translation preserves the sampling grid. All pixels in a figure share
+//! one pair of subpixel weights, including the parts drawn by other bands.
 use super::*;
 
 #[derive(Clone, Copy)]
-struct StampCol {
-    lu: u16,
-    fx: u16,
-    fy: u16,
-    segment: u16,
-}
-struct StampSeg {
-    end: u16,
-    top: i32,
-}
-
-/// Forward and inverse maps for a single projection of each rigid figure.
-/// Shear moves adjacent columns down or up by a pixel at segment boundaries.
-/// A solid run can therefore jump straight to its visible endpoints.
-#[derive(Default)]
-pub(super) struct StampTables {
-    cols: Vec<StampCol>,
-    segments: Vec<StampSeg>,
-    inverse: Vec<u16>,
-}
-impl StampTables {
-    pub fn clear(&mut self) {
-        self.cols.clear();
-        self.segments.clear();
-        self.inverse.clear();
-    }
-}
-
-#[derive(Clone, Copy)]
 pub(super) struct PreparedStamp {
-    columns: usize,
-    segments: usize,
-    inverse: usize,
-    pub x0: u16,
-    pub x1: u16,
+    pub x0: i32,
+    pub x1: i32,
     pub y0: i32,
     pub y1: i32,
+    fx: u16,
+    fy: u16,
 }
 
 const RUN_SOLID: u16 = 0;
@@ -60,7 +31,6 @@ struct Run {
 }
 
 pub(super) struct Figure {
-    orig_w: usize,
     u0: usize,
     u_len: usize,
     v0: usize,
@@ -107,7 +77,6 @@ impl Figure {
         }
         if min_x > max_x || w < 2 || h < 2 {
             return Self {
-                orig_w: w,
                 u0: 0,
                 u_len: 0,
                 v0: 0,
@@ -213,7 +182,6 @@ impl Figure {
         edge_pixels.shrink_to_fit();
 
         Self {
-            orig_w: w,
             u0,
             u_len,
             v0,
@@ -238,15 +206,14 @@ fn blend_run(dst: &mut [u32], src: u32) {
 }
 
 #[inline(always)]
-fn blend_edges(cols: &[StampCol], start_lu: u16, row0: &[u32], row1: &[u32], dst: &mut [u32]) {
-    for (col, pixel) in cols.iter().zip(dst.iter_mut()) {
-        let k = (col.lu - start_lu) as usize;
+fn blend_edges(prep: &PreparedStamp, row0: &[u32], row1: &[u32], dst: &mut [u32]) {
+    let fx = u64::from(prep.fx);
+    let fy = u64::from(prep.fy);
+    for (k, pixel) in dst.iter_mut().enumerate() {
         let a = row0[k];
         let b = row0[k + 1];
         let c = row1[k];
         let d = row1[k + 1];
-        let fx = col.fx as u64;
-        let fy = col.fy as u64;
         let ab = wide(a) * (256 - fx) + wide(b) * fx;
         let cd = wide(c) * (256 - fx) + wide(d) * fx;
         let ab_r = ((ab + 0x0080008000800080u64) >> 8) & CHANNELS;
@@ -261,101 +228,28 @@ fn blend_edges(cols: &[StampCol], start_lu: u16, row0: &[u32], row1: &[u32], dst
     }
 }
 
-pub(super) fn draw(screen: &mut Pixmap, image: &Figure, offset: Point, span: f64, shear: f64) {
-    let mut maps = StampTables::default();
-    let w = screen.width() as usize;
-    let h = screen.height() as usize;
-    let pixels: &mut [u32] = bytemuck::cast_slice_mut(screen.data_mut());
-    if let Some(prep) = prepare(image, offset, span, shear, w, &mut maps) {
-        draw_band(pixels, w, 0, h, image, &prep, &maps);
+pub(super) fn prepare(image: &Figure, offset: Point) -> PreparedStamp {
+    // Round the destination up so that each corresponding source coordinate
+    // is the top-left tap of its 2×2 neighbourhood, even at negative offsets.
+    let x = offset.0.ceil();
+    let y = offset.1.ceil();
+    let x0 = x as i32 + image.u0 as i32;
+    let y0 = y as i32 + image.v0 as i32;
+    PreparedStamp {
+        x0,
+        x1: x0 + image.u_len as i32,
+        y0,
+        y1: y0 + image.v_len as i32,
+        fx: ((x - offset.0) * 256.).round() as u16,
+        fy: ((y - offset.1) * 256.).round() as u16,
     }
 }
 
-pub(super) fn prepare(
-    image: &Figure,
-    offset: Point,
-    span: f64,
-    shear: f64,
-    width: usize,
-    maps: &mut StampTables,
-) -> Option<PreparedStamp> {
-    if image.u_len == 0 || image.v_len == 0 {
-        return None;
-    }
-    let left = (offset.0 + 0.5 * span - 0.5).ceil() as usize;
-    let right = ((offset.0 + (image.orig_w as f64 - 0.5) * span - 0.5).ceil() as usize).min(width);
-    if left >= right {
-        return None;
-    }
-    let u0 = image.u0;
-    let u_end = u0 + image.u_len;
-    let tight_left = ((offset.0 + (u0 as f64 + 0.5) * span - 0.5).floor() as usize).max(left);
-    let tight_right = ((offset.0 + (u_end as f64 + 0.5) * span - 0.5).ceil() as usize).min(right);
-    if tight_left >= tight_right {
-        return None;
-    }
-
-    let StampTables {
-        cols: cols_out,
-        segments: segs_out,
-        inverse,
-    } = maps;
-    let index_start = inverse.len();
-    let col_start = cols_out.len();
-    let seg_start = segs_out.len();
-    let mut x_base = 0usize;
-    let mut top_min = i32::MAX;
-    let mut top_max = i32::MIN;
-
-    for x in tight_left..tight_right {
-        let sx = (x as f64 + 0.5 - offset.0) / span;
-        let u = (sx - 0.5) as usize;
-        if u < u0 || u >= u_end || u + 1 >= image.orig_w {
-            continue;
-        }
-        if cols_out.len() == col_start {
-            x_base = x;
-        }
-        let lu = (u - u0) as u16;
-        let fx = ((sx - 0.5 - u as f64) * 256.).round() as u16;
-        let sy = -offset.1 - shear * sx;
-        let sy_floor = sy.floor();
-        let fy = ((sy - sy_floor) * 256.).round() as u16;
-        let top = -sy_floor as i32 + image.v0 as i32;
-        let idx = cols_out.len() - col_start;
-        inverse.resize(index_start + lu as usize + 1, idx as u16);
-        let end = (idx + 1) as u16;
-        if segs_out.len() > seg_start
-            && let Some(last) = segs_out.last_mut().filter(|s| s.top == top)
-        {
-            last.end = end;
-        } else {
-            top_min = top_min.min(top);
-            top_max = top_max.max(top);
-            segs_out.push(StampSeg { end, top });
-        }
-        cols_out.push(StampCol {
-            lu,
-            fx,
-            fy,
-            segment: (segs_out.len() - seg_start - 1) as u16,
-        });
-    }
-    let col_len = cols_out.len() - col_start;
-    if col_len == 0 {
-        return None;
-    }
-
-    inverse.resize(index_start + image.u_len + 1, col_len as u16);
-    Some(PreparedStamp {
-        columns: col_start,
-        segments: seg_start,
-        inverse: index_start,
-        x0: x_base as u16,
-        x1: (x_base + col_len).min(width) as u16,
-        y0: top_min,
-        y1: top_max + image.v_len as i32,
-    })
+pub(super) fn draw(screen: &mut Pixmap, image: &Figure, prep: &PreparedStamp) {
+    let w = screen.width() as usize;
+    let h = screen.height() as usize;
+    let pixels: &mut [u32] = bytemuck::cast_slice_mut(screen.data_mut());
+    draw_band(pixels, w, 0, h, image, prep);
 }
 
 pub(super) fn draw_band(
@@ -365,41 +259,33 @@ pub(super) fn draw_band(
     band_height: usize,
     image: &Figure,
     prep: &PreparedStamp,
-    maps: &StampTables,
 ) {
     let top = y_offset as i32;
     let bottom = (y_offset + band_height) as i32;
-    let first = (top - (prep.y1 - image.v_len as i32)).max(0) as usize;
-    let last = (bottom - prep.y0).clamp(0, image.v_len as i32) as usize;
-    let cols = &maps.cols[prep.columns..prep.columns + (prep.x1 - prep.x0) as usize];
-    let segments = &maps.segments[prep.segments..];
-    let indices = &maps.inverse[prep.inverse..=prep.inverse + image.u_len];
-    for lv in first..last {
-        let start = image.row_offsets[lv] as usize;
-        let end = image.row_offsets[lv + 1] as usize;
+    for y in top.max(prep.y0)..bottom.min(prep.y1) {
+        let v = (y - prep.y0) as usize;
+        let at = (y - top) as usize * width;
+        let start = image.row_offsets[v] as usize;
+        let end = image.row_offsets[v + 1] as usize;
         for run in &image.runs[start..end] {
             let u = run.kind_start & RUN_START_MASK;
-            let mut left = indices[u as usize] as usize;
-            let right = indices[run.end as usize] as usize;
-            while left < right {
-                let segment = &segments[cols[left].segment as usize];
-                let stop = right.min(segment.end as usize);
-                let y = segment.top + lv as i32;
-                if (top..bottom).contains(&y) {
-                    let at = (y - top) as usize * width + prep.x0 as usize;
-                    let pixels = &mut dst[at + left..at + stop];
-                    match run.kind_start & RUN_KIND_MASK {
-                        RUN_SOLID => pixels.fill(run.payload),
-                        RUN_ALPHA => blend_run(pixels, run.payload),
-                        _ => {
-                            let stride = (run.end - u) as usize + 1;
-                            let off = run.payload as usize;
-                            let (a, b) = image.edge_pixels[off..off + 2 * stride].split_at(stride);
-                            blend_edges(&cols[left..stop], u, a, b, pixels);
-                        }
-                    }
+            let x = prep.x0 + i32::from(u);
+            let left = x.max(0);
+            let right = (prep.x0 + i32::from(run.end)).min(width as i32);
+            if left >= right {
+                continue;
+            }
+            let pixels = &mut dst[at + left as usize..at + right as usize];
+            match run.kind_start & RUN_KIND_MASK {
+                RUN_SOLID => pixels.fill(run.payload),
+                RUN_ALPHA => blend_run(pixels, run.payload),
+                _ => {
+                    let stride = (run.end - u) as usize + 1;
+                    let off = run.payload as usize;
+                    let (a, b) = image.edge_pixels[off..off + 2 * stride].split_at(stride);
+                    let skip = (left - x) as usize;
+                    blend_edges(prep, &a[skip..], &b[skip..], pixels);
                 }
-                left = stop;
             }
         }
     }

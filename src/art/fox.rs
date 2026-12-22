@@ -130,7 +130,7 @@ impl Canvas<'_> {
     }
 
     pub(super) fn courier_model(&mut self, g: &Game, at: Point, scale: f64) -> Model {
-        let mut m = Model::for_canvas(self, at, g.y, Rect(-37., -53., 74., 77.), 4);
+        let mut m = Model::for_canvas(self, at, Rect(-37., -53., 74., 77.), 4);
         m.compress(scale);
         m.cast(g.height());
         draw_courier(&mut m, g);

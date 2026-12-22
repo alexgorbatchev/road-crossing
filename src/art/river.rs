@@ -6,13 +6,13 @@ impl Canvas<'_> {
     pub(super) fn raft(&mut self, b: Body, y: f64, speed: f64, time: u64) {
         let x = b.x;
         let at = self.project(x, y, 0.);
-        let half = b.len * 0.5 * self.span(y) + 9.;
+        let half = b.len * 0.5 * SPAN + 9.;
         if at.0 + half < -19. || at.0 - half > 379. || at.1 < -21. || at.1 > self.height + 38. {
             return;
         }
         if speed == 0. {
             let kind = (b.paint % 3) as u8;
-            self.figure(at, y, Asset::Stone(kind), Rect(-26., -25., 52., 43.), |m| {
+            self.figure(at, Asset::Stone(kind), Rect(-26., -25., 52., 43.), |m| {
                 let p = Pose::new();
                 m.taper(
                     p.at(0., 0., 0.06),
@@ -68,10 +68,8 @@ impl Canvas<'_> {
             length: b.len.to_bits(),
             grain: b.paint,
         };
-        let half = end * 33.5 + 9.;
-        self.figure(at, y, id, Rect(-half, -40., half * 2., 74.), |m| {
-            timber(m, b)
-        });
+        let half = end * SPAN + 9.;
+        self.figure(at, id, Rect(-half, -40., half * 2., 74.), |m| timber(m, b));
     }
 }
 

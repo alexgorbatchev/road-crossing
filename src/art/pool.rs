@@ -8,7 +8,7 @@ use super::{
     ground::{self, PreparedPolygon},
     hud::SparseLayer,
     model::{FoxSnapshot, Scratch},
-    stamp::{Figure, PreparedStamp, StampTables},
+    stamp::{Figure, PreparedStamp},
 };
 use paint::{execute_band_batch, execute_vector_cmd, round_stroke};
 pub(super) use rayon_core::ThreadPool as BandPool;
@@ -151,7 +151,6 @@ pub(super) struct DrawList {
     pub cmds: Vec<DrawCmd>,
     pub polygons: Vec<PolygonData>,
     pub foxes: Vec<FoxSnapshot>,
-    pub stamps: StampTables,
     /// Reusable batch scratch buffers so scheduling allocates zero memory.
     band_batch: Vec<usize>,
     deferred: Vec<(usize, BBox)>,
@@ -167,7 +166,6 @@ impl DrawList {
         self.cmds.clear();
         self.polygons.clear();
         self.foxes.clear();
-        self.stamps.clear();
         self.band_batch.clear();
         self.deferred.clear();
         self.terrain_end = 0;
@@ -239,7 +237,7 @@ impl DrawList {
     }
 
     pub fn push_stamp(&mut self, asset: Asset, prep: PreparedStamp) {
-        if let Some(bbox) = self.clamp_bbox_i32(prep.x0 as i32, prep.y0, prep.x1 as i32, prep.y1) {
+        if let Some(bbox) = self.clamp_bbox_i32(prep.x0, prep.y0, prep.x1, prep.y1) {
             self.cmds.push(DrawCmd::Stamp { asset, prep, bbox });
         }
     }

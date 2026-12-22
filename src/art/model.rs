@@ -158,7 +158,6 @@ pub(super) struct Model {
     faces: Vec<Face>,
     edges: Vec<FaceEdge>,
     pixels: f64,
-    span: f64,
     vertical: f64,
     // Project the same closed solids onto the ground from the light's
     // point of view. A single winding fill gives the union, including
@@ -194,16 +193,8 @@ fn lit(c: Color, n: V) -> Color {
 
 impl Model {
     #[cfg(test)]
-    pub fn new(c: &Canvas, point: Point, row: f64, bounds: Rect, ss: usize) -> Self {
-        Self::with_scale(
-            point,
-            c.span(row),
-            bounds,
-            ss,
-            c.ratio,
-            Vec::new(),
-            Vec::new(),
-        )
+    pub fn new(c: &Canvas, point: Point, bounds: Rect, ss: usize) -> Self {
+        Self::with_scale(point, bounds, ss, c.ratio, Vec::new(), Vec::new())
     }
     #[cfg(test)]
     pub(super) fn depth_storage(mut self) -> (usize, usize) {
@@ -218,18 +209,16 @@ impl Model {
             self.stride * self.rows * 8,
         )
     }
-    pub fn for_canvas(c: &mut Canvas, point: Point, row: f64, bounds: Rect, ss: usize) -> Self {
-        let span = c.span(row);
+    pub fn for_canvas(c: &mut Canvas, point: Point, bounds: Rect, ss: usize) -> Self {
         let ratio = c.ratio;
         let mut faces = std::mem::take(&mut c.renderer.scratch.faces);
         let mut edges = std::mem::take(&mut c.renderer.scratch.edges);
         faces.clear();
         edges.clear();
-        Self::with_scale(point, span, bounds, ss, ratio, faces, edges)
+        Self::with_scale(point, bounds, ss, ratio, faces, edges)
     }
     fn with_scale(
         point: Point,
-        span: f64,
         bounds: Rect,
         ss: usize,
         ratio: f64,
@@ -253,7 +242,6 @@ impl Model {
             faces,
             edges,
             pixels: ratio * ss as f64,
-            span,
             vertical: 1.,
             shadow: None,
         }
@@ -262,7 +250,7 @@ impl Model {
         self.vertical = scale
     }
     fn screen(&self, p: V) -> V {
-        let dx = self.span * p.x + SLANT * p.y;
+        let dx = SPAN * p.x + SLANT * p.y;
         V::new(
             self.origin.0 + dx * self.pixels,
             self.origin.1 + (dx * SLOPE - PITCH * p.y - RISE * p.z * self.vertical) * self.pixels,
@@ -280,7 +268,7 @@ impl Model {
                 for (i, p) in world.iter().enumerate() {
                     let height = (p.z * self.vertical + lift).max(0.);
                     let row = p.y - light.y * height;
-                    let dx = self.span * (p.x - light.x * height) + SLANT * row;
+                    let dx = SPAN * (p.x - light.x * height) + SLANT * row;
                     let x = self.origin.0 / self.ss as f64 + scale * dx;
                     let y = self.origin.1 / self.ss as f64
                         + scale * (SLOPE * dx - PITCH * row + lift * RISE);
@@ -300,7 +288,7 @@ impl Model {
                 project(&mut shadow.contact, V::zero())
             }
         }
-        let eye = V::new(SLANT / self.span, -1., PITCH / (RISE * self.vertical));
+        let eye = V::new(SLANT / SPAN, -1., PITCH / (RISE * self.vertical));
         if normal.dot(eye) < 1e-10 {
             return;
         }
@@ -624,20 +612,18 @@ impl Canvas<'_> {
     pub(super) fn figure(
         &mut self,
         at: Point,
-        row: f64,
         id: Asset,
         bounds: Rect,
         build: impl FnOnce(&mut Model),
     ) {
         let Rect(x, y, w, h) = bounds;
         let ratio = self.ratio;
-        let span = self.span(row) / 33.5;
         if !self.renderer.figures.contains_key(&id) {
             let mut faces = std::mem::take(&mut self.renderer.scratch.faces);
             let mut edges = std::mem::take(&mut self.renderer.scratch.edges);
             faces.clear();
             edges.clear();
-            let mut model = Model::with_scale((-x, -y), 33.5, bounds, 3, ratio, faces, edges);
+            let mut model = Model::with_scale((-x, -y), bounds, 3, ratio, faces, edges);
             if !matches!(id, Asset::Signal | Asset::Post { .. }) {
                 model.cast(0.);
             }
@@ -678,23 +664,12 @@ impl Canvas<'_> {
         }
         let picture = self.renderer.figures.get_mut(&id).unwrap();
         picture.last_seen = Some(self.time);
-        // Compress only the along-lane axis. Preserve the road incline and
-        // full object height all the way to the top of the view.
-        let shear = SLOPE * (span - 1.);
-        let offset = ((at.0 + x * span) * ratio, (at.1 + y + x * shear) * ratio);
+        let offset = ((at.0 + x) * ratio, (at.1 + y) * ratio);
+        let prep = stamp::prepare(picture, offset);
         if let Some(list) = &mut self.record {
-            if let Some(prep) = stamp::prepare(
-                picture,
-                offset,
-                span,
-                shear,
-                list.width as usize,
-                &mut list.stamps,
-            ) {
-                list.push_stamp(id, prep);
-            }
-            return;
+            list.push_stamp(id, prep);
+        } else {
+            stamp::draw(&mut self.surface, picture, &prep);
         }
-        stamp::draw(&mut self.surface, picture, offset, span, shear);
     }
 }

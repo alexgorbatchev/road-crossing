@@ -5,7 +5,7 @@ const LEAVES: [Color; 5] = [0x4bbc7a, 0x27a97b, 0x71c744, 0xffac40, 0x8cce43];
 impl Canvas<'_> {
     pub(super) fn meadow(&mut self, row: i32, hash: u32, ground: Color) {
         let y = row as f64;
-        for i in -5i32..=13 {
+        for i in self.columns(y, 1.) {
             let n = world::scatter(hash, i as u32);
             let x = i as f64;
             let point = self.project(x, y, 0.);
@@ -75,7 +75,6 @@ impl Canvas<'_> {
         let scale = if sapling { 0.93 / h } else { 1. };
         self.figure(
             at,
-            y,
             Asset::Plant(kind, c, sapling),
             Rect(-25., -65., 50., 82.),
             |m| {

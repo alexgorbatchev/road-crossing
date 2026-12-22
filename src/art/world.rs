@@ -52,9 +52,7 @@ impl Canvas<'_> {
         let depth = 1. + (1.35 / (self.ratio * PITCH)).max(0.02);
         for (row, kind, _, ground) in rows.clone() {
             let shade = shade(ground, if kind == Kind::Bank { 0.86 } else { 0.82 });
-            for x in [-4.25, 12.25] {
-                self.tile(x, row as f64, 0., 7.7, depth, shade);
-            }
+            self.stripe(row as f64, 0., depth, shade);
         }
         for (row, kind, hash, ground) in rows.clone() {
             let y = row as f64;
@@ -72,27 +70,27 @@ impl Canvas<'_> {
                         let v = y + edge as f64 * 0.475;
                         if g.course.lane(row + edge).kind == Kind::Road {
                             if edge == -1 {
-                                for i in -4..14 {
+                                for i in self.columns(y - 0.5, 1.5) {
                                     self.tile(i as f64 * 1.5, y - 0.5, 0., 0.69, 0.064, 0xb2bec9)
                                 }
                             }
                         } else {
-                            self.tile(4., v, 0., 24., 0.055, 0x273750);
-                            self.tile(4., v - edge as f64 * 0.07, 0., 24., 0.035, 0xffe9b7)
+                            self.stripe(v, 0., 0.055, 0x273750);
+                            self.stripe(v - edge as f64 * 0.07, 0., 0.035, 0xffe9b7)
                         }
                     }
                     for offset in [-0.235, 0.235] {
-                        self.tile(4., y + offset, 0., 24., 0.078, shade(ground, 0.966));
+                        self.stripe(y + offset, 0., 0.078, shade(ground, 0.966));
                     }
                 }
                 Kind::Track => self.sleepers(y),
                 Kind::Logs | Kind::Stones => {
                     if !matches!(g.course.lane(row + 1).kind, Kind::Logs | Kind::Stones) {
-                        self.tile(4., y + 0.434, 0., 24., 0.133, 0x15688b);
-                        self.tile(4., y + 0.379, 0., 24., 0.044, 0x64d9d8);
+                        self.stripe(y + 0.434, 0., 0.133, 0x15688b);
+                        self.stripe(y + 0.379, 0., 0.044, 0x64d9d8);
                     }
                     if !matches!(g.course.lane(row - 1).kind, Kind::Logs | Kind::Stones) {
-                        self.tile(4., y - 0.456, 0., 24., 0.088, 0x7eebe0);
+                        self.stripe(y - 0.456, 0., 0.088, 0x7eebe0);
                     }
                 }
             }
@@ -105,15 +103,13 @@ impl Canvas<'_> {
         }
     }
     fn sleepers(&mut self, row: f64) {
-        // Use the same local axes as the train, including the camera's
-        // horizontal compression. A screen-space normal tilts the planks
-        // relative to the axles, and projecting the ends separately fans them.
-        for i in -16..=32 {
+        // A sleeper and a train axle share the same world-space axes.
+        for i in self.columns(row, 0.5) {
             let at = self.project(i as f64 * 0.5, row, 0.);
             if !(-16.0..376.0).contains(&at.0) || at.1 < -18. || at.1 > self.height + 18. {
                 continue;
             }
-            self.figure(at, row, Asset::Sleeper, Rect(-14., -17., 28., 34.), |m| {
+            self.figure(at, Asset::Sleeper, Rect(-14., -17., 28., 34.), |m| {
                 let board = Pose::new().at(0., 0., TIMBER_HEIGHT / 2.);
                 m.solid(board, (0.206, 0.87, TIMBER_HEIGHT), 0.009, 0xce844e);
             });
@@ -125,12 +121,12 @@ impl Canvas<'_> {
         for y in [row - 0.215, row + 0.215] {
             if warning {
                 let glow = ((WARNING - 250 - phase) as f64 / 175.).min(1.);
-                self.tile(4., y, TIMBER_HEIGHT, 24., 0.12 + 0.16 * glow, 0xff493e);
-                self.tile(4., y, TIMBER_HEIGHT, 24., 0.12 + 0.04 * glow, 0xff9b56);
+                self.stripe(y, TIMBER_HEIGHT, 0.12 + 0.16 * glow, 0xff493e);
+                self.stripe(y, TIMBER_HEIGHT, 0.12 + 0.04 * glow, 0xff9b56);
             }
             let steel = if warning { CREAM } else { 0xb9c9ce };
-            self.tile(4., y, TIMBER_HEIGHT, 24., 0.12, INK);
-            self.tile(4., y + 0.025, TIMBER_HEIGHT, 24., 0.074, steel);
+            self.stripe(y, TIMBER_HEIGHT, 0.12, INK);
+            self.stripe(y + 0.025, TIMBER_HEIGHT, 0.074, steel);
         }
     }
     pub(super) fn world(&mut self, g: &Game, layout: Layout) {
@@ -142,12 +138,16 @@ impl Canvas<'_> {
                 Kind::Track => self.rails(y, lane.clock(g.time)),
                 Kind::Logs | Kind::Stones => {
                     let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
+                    // Wrap the repeating water pattern outside either edge.
+                    let left = self.center_column(y) - 10.;
                     for j in 0..28u32 {
                         let n = scatter(hash, j);
                         let x = ((n % 200) as f64 * 0.1
-                            + g.time as f64 * 0.001 * (lane.speed + 0.1))
+                            + g.time as f64 * 0.001 * (lane.speed + 0.1)
+                            - 6.
+                            - left)
                             .rem_euclid(20.)
-                            - 6.;
+                            + left;
                         let v = y - 0.45 + (n.rotate_left(10) % 90) as f64 * 0.01;
                         self.tile(
                             x,
@@ -171,9 +171,10 @@ impl Canvas<'_> {
         for row in (first..=last).rev() {
             let y = row as f64;
             let lane = g.course.lane(row.max(0));
+            let columns = self.columns(y, 1.);
             if lane.kind == Kind::Bank {
                 let ahead = g.course.lane((row + 1).max(0));
-                for i in -5i32..=14 {
+                for i in columns.clone() {
                     if ahead.kind == Kind::Track
                         && ((i < 0 && ahead.speed > 0.) || (i >= 9 && ahead.speed < 0.))
                     {
@@ -188,11 +189,16 @@ impl Canvas<'_> {
                     }
                 }
             }
-            lane.visit(g.time, -5., 14., |b| match lane.kind {
-                Kind::Road | Kind::Track => self.vehicle(b, y, lane.speed),
-                Kind::Logs | Kind::Stones => self.raft(b, y, lane.speed, g.time),
-                _ => {}
-            });
+            lane.visit(
+                g.time,
+                *columns.start() as f64,
+                *columns.end() as f64,
+                |b| match lane.kind {
+                    Kind::Road | Kind::Track => self.vehicle(b, y, lane.speed),
+                    Kind::Logs | Kind::Stones => self.raft(b, y, lane.speed, g.time),
+                    _ => {}
+                },
+            );
             if lane.kind == Kind::Track {
                 let bank = g.course.lane(row - 1).kind == Kind::Bank;
                 let head = self.post(y, lane.speed, bank);
@@ -212,14 +218,15 @@ impl Canvas<'_> {
         // the score and the pause target throughout a camera move.
         let gap_x = (235. + pause.0 * self.scale) * 0.5;
         for (head, row, phase, speed) in signals {
-            if self.project(8.5, row - 0.27, 0.).1 < status {
+            let track = self.height * 0.665 + (gap_x - 180.) * SLOPE - PITCH * (row - self.camera);
+            // At the horizon an extrapolated end of the track can be far
+            // offscreen. Wait until the sign fits below the status bar and
+            // its centre still lies over the sleepers in the visible gap.
+            if track + 10. < status + 17. {
                 continue;
             }
-            let track = self.height * 0.665 + (gap_x - 180.) * SLOPE - PITCH * (row - self.camera);
-            // Let the sign emerge with the track. Never push the centre
-            // farther than the near edge of its own sleepers.
-            let repeat = (gap_x, (track + 10.).min(track.max(status + 17.)));
-            self.signal(head, row, phase, speed, header, repeat);
+            let repeat = (gap_x, track.max(status + 17.));
+            self.signal(head, phase, speed, header, repeat);
         }
         if g.edge != 0 {
             let (x, y) = self.project(g.x, g.y, g.height());
@@ -231,13 +238,10 @@ impl Canvas<'_> {
         // lanes use the narrow shoulder and raise the lamp over traffic.
         let x = if speed > 0. { -0.94 } else { 8.94 };
         let y = row - if bank { 0.76 } else { 0.53 };
-        let (origin, v) = self.project(x, y, 0.);
-        let u = origin.clamp(13., 347.);
-        let v = v + (u - origin) * SLOPE;
+        let (u, v) = self.project(x, y, 0.);
         let lift = if bank { 0. } else { 0.42 };
         self.figure(
             (u, v),
-            y,
             Asset::Post { bank },
             Rect(-12., -42., 24., 51.),
             |m| {
@@ -263,16 +267,8 @@ impl Canvas<'_> {
         );
         (u, v - RISE * lift)
     }
-    fn signal(
-        &mut self,
-        (u, v): Point,
-        y: f64,
-        phase: u64,
-        speed: f64,
-        header: f64,
-        repeat: Point,
-    ) {
-        self.figure((u, v), y, Asset::Signal, Rect(-17., -49., 34., 35.), |m| {
+    fn signal(&mut self, (u, v): Point, phase: u64, speed: f64, header: f64, repeat: Point) {
+        self.figure((u, v), Asset::Signal, Rect(-17., -49., 34., 35.), |m| {
             let p = Pose::new();
             m.solid(p.at(0., 0., 1.026), (0.535, 0.285, 0.524), 0.07, 0x101b35);
             m.solid(
@@ -300,7 +296,7 @@ impl Canvas<'_> {
         };
         self.lens((cx, cy), lamp, on && bright);
         let top = header + 13.;
-        if on && cy < top {
+        if on && (cy < top || !(13.0..=347.).contains(&u)) {
             self.track_sign(repeat, lamp, bright, speed);
             return;
         }

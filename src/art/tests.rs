@@ -46,12 +46,77 @@ fn projection_retains_the_step_lane_incline_and_visible_edges() {
     assert!((2. * (v - g + slope * (f - u)) - 51.).abs() < 1e-8);
     for aspect in [1.5, 1280. / 720., 2342. / 1080.] {
         c.height = 360. * aspect;
-        for d in -20..=70 {
+        // Include the outside corners of both end rows.
+        for d in -25..=75 {
             let (l, top) = c.project(-0.5, d as f64 / 10., 0.);
             let (r, bottom) = c.project(8.5, d as f64 / 10., 0.);
             assert!(l > 0. && r < 360. && top > 100. && bottom < c.height - 38.);
         }
     }
+}
+
+#[test]
+fn camera_motion_translates_all_landmarks_by_the_same_amount() {
+    let mut renderer = Renderer::default();
+    let mut c = board(&mut renderer);
+    for row in [-9., -2., 0., 0.5, 1., 7., 12., 21.] {
+        for x in [-0.5, 4., 8.5] {
+            c.camera = 0.;
+            let (u, v) = c.project(x, row, 0.);
+            for camera in [0.01, 0.25, 0.5, 0.99, 1., 2.] {
+                c.camera = camera;
+                let (a, b) = c.project(x, row, 0.);
+                assert!(
+                    (a - u + 12. * camera).abs() < 1e-8,
+                    "x={x}, row={row}, camera={camera}"
+                );
+                assert!(
+                    (b - v - 22.308 * camera).abs() < 1e-8,
+                    "x={x}, row={row}, camera={camera}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scrolling_preserves_the_painted_course_including_the_verges() {
+    let g = Game::new(1_797_870_711_069_136_844, Default::default());
+    let mut renderer = Renderer::default();
+    let mut paint = |camera| {
+        let mut c = board(&mut renderer);
+        c.camera = camera;
+        c.surface = Pixmap::new(720, 1560).unwrap();
+        c.height = 780.;
+        c.ratio = 2.;
+        c.terrain(&g);
+        c.world(&g, PHONE);
+        c.surface
+    };
+    // Hold the clock fixed. This fraction of the ease moves the whole
+    // scene 7 pixels left and 13.013 down. Allow for subpixel filtering.
+    let start = paint(0.);
+    let next = paint(7. / 24.);
+    let mut changed = 0;
+    for y in 0..1547 {
+        for x in 7..720 {
+            let a = start.pixels()[y * 720 + x];
+            let b = next.pixels()[(y + 13) * 720 + x - 7];
+            assert_eq!((a.alpha(), b.alpha()), (255, 255), "gap at {x},{y}");
+            if a.red()
+                .abs_diff(b.red())
+                .max(a.green().abs_diff(b.green()))
+                .max(a.blue().abs_diff(b.blue()))
+                > 12
+            {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed < 500,
+        "{changed} pixels moved independently of the camera"
+    );
 }
 
 fn launch_meadow() -> Pixmap {
@@ -68,8 +133,8 @@ fn launch_meadow() -> Pixmap {
 fn meadow_keeps_petals_above_the_next_row() {
     let scene = launch_meadow();
     // This bloom straddles two grass colours in the opening view.
-    for (y, rgb) in [(1659, GOLD), (1656, 0xffbd44), (1651, GOLD)] {
-        let pixel = scene.pixel(471, y).unwrap();
+    for (y, rgb) in [(1634, GOLD), (1629, 0xffbd44), (1625, GOLD)] {
+        let pixel = scene.pixel(374, y).unwrap();
         assert_eq!(
             [pixel.blue(), pixel.green(), pixel.red()],
             rgb.to_be_bytes()[1..]
@@ -103,15 +168,15 @@ fn check_sleepers(c: &Canvas<'_>, side: f64, steel: Color) {
         assert!(!hits.is_empty(), "missing rail at {x},{y}");
         (x, hits.iter().sum::<f64>() / hits.len() as f64)
     };
-    let (x1, y1) = head(0.);
-    let (x2, y2) = head(8.);
+    let center = c.center_column(31.);
+    let (x1, y1) = head(center - 6.);
+    let (x2, y2) = head(center + 6.);
     let slope = (y2 - y1) / (x2 - x1);
     // A train axle is a right angle to the direction of travel in world
     // space. Measure the actual plank across both rails in the same plane.
     // The 720px camera calibration is 24px right and 44.616px up per row.
-    let span = (x2 - x1) / 8.;
-    let forward_x = 12. * span / 33.5;
-    for i in -8..=24 {
+    let forward_x = 12.;
+    for i in -24..=40 {
         let (u, v) = c.project(i as f64 * 0.5, 31., 0.04);
         if !(12.0..348.).contains(&u) {
             continue;
@@ -171,7 +236,7 @@ fn depth_testing_is_independent_of_the_order_of_overlapping_solids() {
     let mut renderer = Renderer::default();
     let mut draw = |colors: [Color; 2]| {
         let mut c = board(&mut renderer);
-        let mut model = Model::new(&c, (180., 320.), 0., Rect(-40., -60., 80., 100.), 3);
+        let mut model = Model::new(&c, (180., 320.), Rect(-40., -60., 80., 100.), 3);
         for color in colors {
             let z = if color == GOLD { 0.36 } else { 0. };
             model.solid(Pose::new().at(0., 0., z), (1., 1., 0.34), 0.02, color);
@@ -442,11 +507,11 @@ fn a_passing_van_hides_the_feet_but_leaves_the_head_visible() {
     g.x = 0.;
     let away = renderer.render(&g, PHONE, 360, 640);
     let changed = |y| {
-        let i = (y * 360usize + 175) * 4;
+        let i = (y * 360usize + 145) * 4;
         center[i..i + 40] != away[i..i + 40]
     };
-    assert!((391..403).any(changed));
-    assert!(!(422..429).any(changed), "feet or shadow painted on roof");
+    assert!((383..395).any(changed));
+    assert!(!(414..421).any(changed), "feet or shadow painted on roof");
 }
 
 #[test]
@@ -553,11 +618,11 @@ fn signal_feet_clear_the_sleeper_ends_and_far_warnings_clear_the_score() {
             })
             .sum::<usize>()
     };
-    // Unclipped arrow and light at the far left, below the status panels.
-    assert!(pixels(110, 184, 180, 110, 0xc92244) > 700);
-    assert!(pixels(110, 184, 180, 110, 0xff261f) > 100);
+    // The distant left mast now projects nearer the middle of the display.
+    assert!(pixels(240, 184, 130, 100, 0xc92244) > 1800);
+    assert!(pixels(240, 184, 130, 100, 0xff261f) > 215);
     // The two nearest posts are on opposite sides of the strip.
-    for (x, y) in [(25, 732), (660, 695)] {
+    for (x, y) in [(10, 727), (640, 692)] {
         assert!(
             pixels(x, y, 60, 36, 0x7e94a2) > 20,
             "missing base at {x},{y}"
@@ -580,7 +645,7 @@ fn parcel_marks_stay_legible_on_light_colored_vans() {
     );
     // Sample the two sides of the ribbon across the cream cargo roof.
     let roof = |x: u32, y: u32| c.surface.pixel(x, y).unwrap().green();
-    let contrast = (167..175).map(|x| roof(x, 392)).min().unwrap();
+    let contrast = (137..145).map(|x| roof(x, 384)).min().unwrap();
     assert!(contrast < 150, "emblem green channel {contrast}");
 }
 
@@ -625,12 +690,15 @@ fn racing_stripes_are_distinct_from_the_cream_paint() {
     );
     let dark_pixels = |x: u32, y: u32, w: u32| {
         (x..x + w)
-            .filter(|u| c.surface.pixel(*u, y).unwrap().green() < 120)
+            .filter(|u| {
+                let p = c.surface.pixel(*u, y).unwrap();
+                p.alpha() == 255 && p.green() < 120
+            })
             .count()
     };
     // Project the forward racing stripe across the roof and hood.
-    assert!(dark_pixels(170, 400, 14) > 5);
-    assert!(dark_pixels(196, 414, 5) > 1);
+    assert!(dark_pixels(141, 392, 14) > 5);
+    assert!(dark_pixels(163, 406, 5) > 1);
 }
 
 #[test]
@@ -729,30 +797,29 @@ fn a_warning_shows_on_either_side_as_soon_as_the_rail_is_visible() {
 
 #[test]
 fn distant_signal_does_not_cover_a_second_approach_from_the_same_side() {
-    // Both trains approach from the right. The nearer mast stands
-    // on a narrow verge, almost level with the lower edge of the header.
+    // Both trains approach from the right beyond the visible edge.
+    // Each track needs its own light and arrow in the gap in the header.
     let mut g = fixed_scene(43, &[(46, 12., 699), (56, -12., 5), (59, -12., 2169)]);
     g.course.place_stones(55);
     let mut renderer = Renderer::default();
     let frame = renderer.render(&g, PHONE, 720, 1280);
-    let count = |color| {
-        (80..300)
-            .map(|y| {
-                let left = (y * 720 + 420) * 4;
-                pixel_count(&frame[left..left + 300 * 4], color)
-            })
-            .sum::<usize>()
-    };
-    assert!(
-        count(0xc92244) > 3300,
-        "two boards, found {} red pixels",
-        count(0xc92244)
-    );
-    assert!(
-        count(0xff261f) > 430,
-        "two lights, found {} lens pixels",
-        count(0xff261f)
-    );
+    for (distance, arrows) in [(13, 1550), (16, 1000)] {
+        assert!(on_track(&frame, distance, 0xc92244) > arrows);
+        assert!(on_track(&frame, distance, 0xff261f) > 210);
+    }
+    assert_eq!(on_track(&frame, 14, 0xc92244), 0);
+}
+
+#[test]
+fn warnings_wait_until_they_clear_the_status_bar() {
+    for speed in [TRAIN_SPEED, -TRAIN_SPEED] {
+        let g = fixed_scene(14, &[(31, speed, 105)]);
+        let frame = Renderer::default().render(&g, PHONE, 720, 1280);
+        let status = (720. * PHONE.top / PHONE.w).floor() as usize;
+        for color in [0xc92244, 0xff261f] {
+            assert_eq!(pixel_count(&frame[..status * 720 * 4], color), 0);
+        }
+    }
 }
 
 #[test]
@@ -774,9 +841,9 @@ fn three_left_approaches_remain_distinct_at_the_horizon() {
     let frame = Renderer::default().render(&g, PHONE, 720, 1280);
     // The nearest board stays on the mast. The other two repeat on
     // their own track, clear of the intervening green-lit approach.
-    let near = (220..300)
+    let near = (244..316)
         .map(|row| {
-            let start = (row * 720 + 110) * 4;
+            let start = (row * 720 + 160) * 4;
             pixel_count(&frame[start..start + 160 * 4], 0xc92244)
         })
         .sum::<usize>();
@@ -800,18 +867,18 @@ fn water_is_visible_around_the_bevels_of_the_first_stone() {
         let p = (y * 720 + x) * 4;
         u32::from_le_bytes(frame[p..p + 4].try_into().unwrap()) & 0xffffff
     };
-    assert_eq!(pixel(146, 589), 0xe6edd6, "stone cap");
+    assert_eq!(pixel(163, 590), 0xe6edd6, "stone cap");
     for (x, y, reference) in [
-        (128, 607, pixel(126, 604)), // shaded verge
-        (128, 605, pixel(126, 604)),
-        (190, 623, pixel(199, 619)), // inside the strip
-        (191, 622, pixel(199, 619)),
+        (148, 606, pixel(140, 605)), // shaded verge
+        (148, 604, pixel(140, 605)),
+        (204, 623, pixel(214, 617)), // inside the strip
+        (207, 621, pixel(214, 617)),
     ] {
         assert_eq!(pixel(x, y), reference, "water at ({x},{y})")
     }
     assert_ne!(
-        pixel(191, 615),
-        pixel(199, 619),
+        pixel(206, 616),
+        pixel(214, 617),
         "cast shadow beside the rim"
     );
 }
@@ -833,14 +900,18 @@ fn packing_keeps_four_tap_filtering_at_sparse_edges_and_clipped_rows() {
     let image = Figure::new(layer.clone());
     assert!(image.storage_bytes() < layer.data().len() / 5);
     // Use the unpacked, row-major bytes as an independent scalar oracle.
-    for (offset, span) in [((0.25, 0.5), 1.), ((-14.31, -52.17), 0.825)] {
+    for offset in [
+        (0., 0.),
+        (0.25, 0.5),
+        (-14.31, -52.17),
+        (-31.82, -57.65),
+        (38.1, 73.31),
+    ] {
         let mut screen = Pixmap::new(69, 131).unwrap();
-        let shear = SLOPE * (span - 1.);
-        stamp::draw(&mut screen, &image, offset, span, shear);
+        stamp::draw(&mut screen, &image, &stamp::prepare(&image, offset));
         for (i, actual) in screen.data().iter().enumerate() {
-            let x = ((i / 4 % 69) as f64 + 0.5 - offset.0) / span;
-            let y = (i / 4 / 69) as f64 - offset.1 - shear * x;
-            let x = x - 0.5;
+            let x = (i / 4 % 69) as f64 - offset.0;
+            let y = (i / 4 / 69) as f64 - offset.1;
             if !(0.0..63.).contains(&x) || !(0.0..127.).contains(&y) {
                 assert_eq!(*actual, 0);
                 continue;
@@ -874,21 +945,13 @@ fn subpixel_motion_does_not_leave_a_dark_fringe_on_a_matching_background() {
         pixel.fill((i * 37 % 256) as u8)
     }
     let image = Figure::new(layer);
-    for span in [1., 0.95, 0.825] {
+    for y in [-3.6, 1.21, 8.9] {
         let mut screen = Pixmap::new(16, 16).unwrap();
         screen.data_mut().fill(255);
         for i in 0..16 {
-            stamp::draw(
-                &mut screen,
-                &image,
-                (1. + i as f64 / 16., 1.21),
-                span,
-                SLOPE * (span - 1.),
-            );
-            assert!(
-                screen.data().iter().all(|v| *v == 255),
-                "span {span}, offset {i}/16"
-            );
+            let offset = (1. + i as f64 / 16., y);
+            stamp::draw(&mut screen, &image, &stamp::prepare(&image, offset));
+            assert!(screen.data().iter().all(|v| *v == 255), "offset {offset:?}");
         }
     }
 }
@@ -902,9 +965,9 @@ fn vehicle_shadows_finish_crossing_the_verge_before_culling() {
             let mut c = board(&mut renderer);
             let mut pixels = vec![];
             let width = if len == 12. { 3. } else { len };
-            let half = width * 16.75 + 8.;
+            let half = width * 0.5 * SPAN + 8.;
             for delta in [0.01, -0.01, -23.99] {
-                let x = 4. + (-half + delta - 180.) / 33.5 - (len - width) * 0.5;
+                let x = (-half + delta - c.project(0., 0., 0.).0) / SPAN - (len - width) * 0.5;
                 c.surface.data_mut().fill(255);
                 c.vehicle(Body { x, len, paint: 1 }, 0., direction);
                 pixels.push(
@@ -1014,8 +1077,8 @@ fn reused_surface_clears_translucent_pixels_above_the_course() {
 
 #[test]
 fn signal_edge_keeps_its_subpixel_coverage_at_full_resolution() {
-    // The edge passes through the centre of a sample. Dividing before
-    // multiplying the scanline distance changes which face wins the depth test.
+    // Sample the roof of the right-hand signal where its bevel meets
+    // grass. A nearest-neighbour stamp loses the intermediate coverage.
     let mut game = Game::new(1_797_870_711_069_136_844, Default::default());
     game.score = 30;
     game.y = 30.;
@@ -1028,6 +1091,6 @@ fn signal_edge_keeps_its_subpixel_coverage_at_full_resolution() {
         ..PHONE
     };
     let image = Renderer::default().render(&game, layout, 1080, 2342);
-    let ix = (431 * 1080 + 1030) * 4;
-    assert_eq!(&image[ix..ix + 8], &[134, 110, 66, 255, 135, 115, 86, 255]);
+    let ix = (1486 * 1080 + 837) * 4;
+    assert_eq!(&image[ix..ix + 8], &[112, 137, 99, 255, 118, 102, 76, 255]);
 }

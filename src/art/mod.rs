@@ -31,6 +31,11 @@ const PITCH: f64 = 25.5;
 const SLOPE: f64 = 0.266;
 const RISE: f64 = 31.;
 const SLANT: f64 = 12.;
+// Centre the nine-column strip halfway between the two rows behind the
+// player and the seven ahead. Including their outside corners takes
+// 9 columns × 26.5 + 10 rows × 12 = 358.5 of the 360 design units.
+const SPAN: f64 = 26.5;
+const LOOK_AHEAD: f64 = 2.5;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Asset {
@@ -359,17 +364,34 @@ impl Canvas<'_> {
             self.fill_owned(path, color, alpha)
         }
     }
-    fn span(&self, row: f64) -> f64 {
-        33.5 - 6. * ((row - self.camera).abs() / 9.).min(1.)
-    }
+    // An orthographic camera translates the whole course. Neither basis
+    // vector can depend on distance or landmarks slip as the camera eases.
     fn project(&self, x: f64, row: f64, z: f64) -> Point {
         let d = row - self.camera;
-        // Limit the lateral drift at the horizon to keep all nine columns
-        // visible. The first step retains its full projected displacement.
-        let dx = (x - 4.) * self.span(row) + SLANT * d / (1. + 0.28 * (d.abs() - 1.).max(0.));
+        let dx = (x - 4.) * SPAN + SLANT * (d - LOOK_AHEAD);
         (
             180. + dx,
             self.height * 0.665 + SLOPE * dx - PITCH * d - RISE * z,
+        )
+    }
+    fn center_column(&self, row: f64) -> f64 {
+        4. - SLANT * (row - self.camera - LOOK_AHEAD) / SPAN
+    }
+    // Keep origins locked to the world grid as the visible part of an
+    // oblique row changes. Two extra tiles cover shadows and overhangs.
+    fn columns(&self, row: f64, spacing: f64) -> std::ops::RangeInclusive<i32> {
+        let center = self.center_column(row);
+        let radius = 180. / SPAN + 2.;
+        ((center - radius) / spacing).ceil() as i32..=((center + radius) / spacing).floor() as i32
+    }
+    fn stripe(&mut self, row: f64, z: f64, depth: f64, color: Color) {
+        self.tile(
+            self.center_column(row),
+            row,
+            z,
+            360. / SPAN + 2.,
+            depth,
+            color,
         )
     }
     fn tile(&mut self, x: f64, y: f64, z: f64, w: f64, d: f64, c: Color) {

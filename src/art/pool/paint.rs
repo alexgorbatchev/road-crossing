@@ -174,15 +174,7 @@ pub(super) fn execute_band_batch(
                     continue;
                 }
                 if let Some(fig) = figures.get(asset) {
-                    stamp::draw_band(
-                        band_pixels,
-                        width,
-                        y_offset,
-                        band_height,
-                        fig,
-                        prep,
-                        &list.stamps,
-                    );
+                    stamp::draw_band(band_pixels, width, y_offset, band_height, fig, prep);
                 }
             }
             DrawCmd::Dim {

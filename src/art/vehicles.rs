@@ -21,7 +21,7 @@ impl Canvas<'_> {
         for i in 0..cars {
             let x = b.x + dir * (b.len * 0.5 - (i as f64 + 0.5) * w);
             let at = self.project(x, y, 0.);
-            let half = w * 16.75 + 8.;
+            let half = w * 0.5 * SPAN + 8.;
             let h = if rail || truck { 59. } else { 42. };
             // The sun projects a roof up to 21 units beyond the body on
             // the right. Keep its penumbra until it exits the left edge.
@@ -33,7 +33,7 @@ impl Canvas<'_> {
             let bounds = Rect(-half, -h, half * 2., h + 26.);
             if rail {
                 let nose = i == 0;
-                self.figure(at, y, Asset::Train { nose, right }, bounds, |m| {
+                self.figure(at, Asset::Train { nose, right }, bounds, |m| {
                     express(m, pose, nose)
                 });
             } else {
@@ -45,7 +45,7 @@ impl Canvas<'_> {
                     color,
                     trim,
                 };
-                self.figure(at, y, asset, bounds, |m| {
+                self.figure(at, asset, bounds, |m| {
                     chassis(m, pose, w, color);
                     if truck {
                         van(m, pose, color, trim)

@@ -65,7 +65,8 @@ The [recording measurements](measurements.md) calibrate the camera and cadence. 
 
 | Check | Target and reason |
 | --- | --- |
-| Projection | At 720 × 1280 a forward step from the center moves 24 px right and 44.616 px up before camera motion. A slope of 0.266 gives 51 px between rows at a fixed horizontal position. Reduce lateral drift in the distance so both edges of the nine-column strip stay visible. |
+| Projection | At 720 × 1280 a forward step from the center moves 24 px right and 44.616 px up before camera motion. A slope of 0.266 gives 51 px between rows at a fixed horizontal position. Use a fixed 53 px column spacing at every depth. Center the view on the horizontal midpoint of the strip 2.5 rows ahead so the corners of all nine columns fit from two rows behind to seven ahead. |
+| Scrolling | Watch a near flower and a distant tree through two safe forward hops. At 1080 px wide both should move 72 px left and about 134 px down. Their separation and size should stay constant. A sideways or backward hop after the camera settles must leave the ground still. |
 | Tracks | Check both edges and the center as the track scrolls past, with and without the warning. Each wooden tie should line up with a train axle. The rails and ties meet at a right angle in the track plane. Drawing a right angle on the flat screen ignores the camera tilt. Project each tie as a solid with the same local axes and scale as the train. |
 | Character | Use the center of the paws for support and a half-tile square for collisions. The ears, pack and tail extend beyond this footprint. Rotate the head ahead of the body and carry the tail through the turn. Check the silhouette at takeoff, 100 ms and 200 ms. |
 | Movement | A 200 ms arc and 67 ms recovery preserve the eight-frame rhythm at 30 fps. Buffer just one move in the last 100 ms. The 350 ms camera ease continues from the current view when hops overlap it. |
