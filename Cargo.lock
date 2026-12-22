@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "road-crossing"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "android-activity",
  "async-channel",
