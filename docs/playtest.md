@@ -80,6 +80,8 @@ The [recording measurements](measurements.md) calibrate the camera and cadence. 
 
 On a phone with a camera cutout, compare a cold launch with a launch after changing display size. Scenery should reach the top edge in both views. Check that the score and pause button clear the cutout and system bars. Compare frame rate at the same size. A black strip above the game can indicate a smaller surface that requires extra composition.
 
+On an isolated emulator, pause a run and change the simulated display cutout in Developer options. Restore the original cutout. The same run should stay visible and paused through both changes. Resume, complete a hop and check that the game still accepts input.
+
 1. Capture the launch, first hop, a road, a log ride, a train warning and the next level. Check all corners, the score, a stationary hold, extra fingers, cancellation and a swipe across pause. Try the 150 ms and 180 ms follow-up taps in the gameplay checklist.
 2. At native size check beveled edges and the contact points of paws, tires, tree trunks and stones. The darker verges mark the limits of play. Watch for shadows crossing a foreground roof, filling open water around a stone or separating from their objects during camera motion. Repeat at short and tall portrait aspect ratios.
 3. Pause halfway through a train warning. Capture the same view twice several seconds apart, ignoring changes in Android's clock. Resume through 3, 2, 1. Check the remaining warning time and test leaving the app during a hop, a countdown and an impact.
