@@ -117,7 +117,8 @@ fn leaving_the_app_keeps_the_card_and_a_withdrawn_offer_closes_it() {
     s.handle(Event::Focus(false));
     s.handle(Event::Focus(true));
     s.handle(Event::Update(State::Installing(release())));
-    assert!(s.updates.is_open());
+    // The renderer draws the card only while the field offers the update.
+    assert!(s.updates.is_open() && s.offers_update());
     s.handle(Event::Update(State::Idle));
     assert!(!s.updates.is_open() && !s.offers_update());
 }

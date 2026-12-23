@@ -97,7 +97,9 @@ impl Canvas<'_> {
         let extra = (tall - natural / unit).max(0.);
         self.tall_card(l, &card.title, false, extra);
         let top = header.1 + header.3 - extra * unit;
-        let first = (top + floor) * 0.5 - (lines.len() as f64 - 1.) * LEADING * 0.5 * unit;
+        let below = if card.progress.is_some() { 38. } else { 0. };
+        let first =
+            (top + floor) * 0.5 + (below - (lines.len() as f64 - 1.) * LEADING) * 0.5 * unit;
         let notes = lines.iter().any(|line| line.indent);
         for (i, line) in lines.iter().enumerate() {
             let y = first + i as f64 * LEADING * unit;
@@ -114,7 +116,8 @@ impl Canvas<'_> {
         }
         if let Some((done, size)) = card.progress {
             let share = (done as f64 / size.max(1) as f64).min(1.);
-            let y = (top + floor) * 0.5;
+            // The text goes under the bar.
+            let y = first - 30. * unit;
             let megabytes = |n: u64| n as f64 / 1e6;
             let text = format!("{:.1} of {:.1} MB", megabytes(done), megabytes(size));
             self.label(180., y - 16. * unit, 13. * unit, width, &text, INK);

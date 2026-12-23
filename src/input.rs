@@ -261,7 +261,11 @@ impl Session {
                     }
                 } else if !focused {
                     self.game.cues.clear();
-                    self.game.pause()
+                    // Granting permission takes the player to Android's
+                    // settings. Bring them back to the card, not a menu.
+                    if !self.updates.is_open() {
+                        self.game.pause()
+                    }
                 }
             }
             (_, Event::Update(state)) => {

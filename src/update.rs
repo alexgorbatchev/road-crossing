@@ -115,7 +115,12 @@ impl Updates {
             ),
             State::Downloading { update, done } => Card {
                 progress: Some((*done, update.size)),
-                ..card(version(update), "", None, Some("CANCEL"))
+                ..card(
+                    version(update),
+                    "The game closes to finish.",
+                    None,
+                    Some("CANCEL"),
+                )
             },
             State::Installing(u) => card(
                 version(u),
