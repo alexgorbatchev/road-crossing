@@ -55,7 +55,7 @@ just perf-android "$SERIAL"
 PERF_SERIAL="$SERIAL" just check
 ```
 
-The device check reads SurfaceFlinger presentation timestamps every 375 ms for eight samples. It counts each new presentation once, skips pending buffers and reports intervals above 1.5 refresh periods as late. It requires at least 30 displayed fps and at most 160 MiB of app proportional set size (PSS). This includes Android, the rendering backend and the app's share of shared pages. A paused game, a hidden window, a gap in presentation history or missing latency data makes the sample invalid. The command leaves the installed package, game state and device settings alone.
+The device check reads SurfaceFlinger presentation timestamps every 375 ms for eight samples. Android may keep the previous display's history after a fold. The check selects the game surface with the most recent completed presentation and samples that surface throughout. It counts each new presentation once, skips pending buffers and reports intervals above 1.5 refresh periods as late. It requires at least 30 displayed fps and at most 160 MiB of app proportional set size (PSS). This includes Android, the rendering backend and the app's share of shared pages. A paused game, a hidden window, a gap in presentation history or missing latency data makes the sample invalid. The command leaves the installed package, game state and device settings alone.
 
 Compare changes on the same machine, device, resolution and graphics backend. Alternate the two builds and compare repeated runs. For motion, start the device check just before crossing a busy stretch and keep moving throughout the sample. Leave other builds and screen recording stopped while measuring.
 
@@ -90,6 +90,14 @@ On an isolated emulator, pause a run and change the simulated display cutout in 
 3. Pause halfway through a train warning. Capture the same view twice several seconds apart, ignoring changes in Android's clock. Resume through 3, 2, 1. Check the remaining warning time and test leaving the app during a hop, a countdown and an impact.
 4. Capture a splash, traffic impact and train impact. Check the result after 500 ms. Retry with a fresh touch. Tie a saved best, then start a new process and verify the record. Cancel and confirm a restart separately.
 5. Play once muted, then relaunch. Check the sound setting, score and visible arrows. Restore sound and change Android's media volume. Record the device audio together with video for the timing checks.
+
+### Two players on a foldable
+
+1. Set a solo best and retry. Check the cover screen for the normal solo controls. Unfold before the first hop and tap **2 Players**. Both halves should show the same course. Check the mint and gold labels, the divider and clearance around the system controls.
+2. Tap once on the left, then again on the left. The right side should still be waiting. Ready the other side, watch the three-second countdown and try an early swipe. Both scores should start at zero.
+3. Tap and swipe simultaneously with two fingers. Cross the divider in opposite directions and lift the first finger while the other is still moving. Each fox should follow its original finger once. Go forward on one side and backward on the other. Compare hazard positions on a row visible to both players.
+4. Pause from either side, rotate, switch apps and fold during a hop in separate trials. Confirm the scores on the cover, reopen and resume. Nothing should move until the new countdown ends. Cancel an exit, then confirm it. Check the solo record and saved sound setting after relaunch.
+5. Lose while ahead. Match the displayed target with the surviving fox and check both verdicts. Repeat with a tie and a rematch. Listen for centered countdown tones, separate left and right hops and warnings that remain audible when the other fox is hit. Run the device performance check with both players moving.
 
 ### Optional bloody mode
 

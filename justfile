@@ -39,7 +39,7 @@ test-affected $base="":
                 module=${path#src/}
                 selected[${module%%/*}]=1 ;;
             src/art/*|assets/fredoka/*) selected[art]=1 ;;
-            src/input.rs) selected[input]=1; selected[art]=1 ;;
+            src/input.rs|src/input/*) selected[input]=1; selected[art]=1; selected[sound]=1 ;;
             Cargo.*|src/lib.rs|src/course.rs|src/game.rs|src/sound.rs|justfile)
                 echo "$path affects the shared crate"
                 all=true ;;
@@ -61,7 +61,7 @@ test-affected $base="":
     fi
 
 coverage:
-    cargo llvm-cov --locked --lib --ignore-filename-regex '/tests\.rs$' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked --lib --ignore-filename-regex '/tests(\.rs$|/)' --fail-under-lines 90 --fail-under-functions 90
 
 # Measure rendering, missed frame budgets and allocation traffic on the host.
 perf-frames $runs="1":

@@ -1,5 +1,8 @@
 package dev.gpui.mobile;
 
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -8,13 +11,40 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.WindowManager.LayoutParams;
 
-/** Preserve the first pointer and the timestamps Android supplied, including
+/** Preserve pointer IDs and the timestamps Android supplied, including
  * historical samples batched by the input dispatcher. */
 public final class CrossingActivity extends GpuiInputActivity {
-    private static native boolean event(int action, float x, float y, long time, long age);
-    private int first = -1;
+    private static native boolean event(int action, int pointer, float x, float y, long time, long age);
+
+    // The activity's own size can already be letterboxed and excludes
+    // system bars. Use the full display to lift the portrait restriction
+    // on unfold. Rust checks the actual window before offering a race.
+    private void updateOrientation(Configuration config) {
+        int width = config.screenWidthDp;
+        int height = config.screenHeightDp;
+        float density = 1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Rect bounds = getWindowManager().getMaximumWindowMetrics().getBounds();
+            width = bounds.width();
+            height = bounds.height();
+            density = getResources().getDisplayMetrics().density;
+        }
+        int shortSide = Math.min(width, height);
+        int longSide = Math.max(width, height);
+        int orientation = shortSide >= 600 * density && shortSide * 4 >= longSide * 3
+                ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        updateOrientation(config);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        updateOrientation(getResources().getConfiguration());
         // Route touches through the Activity instead of NativeActivity's
         // mouse emulation, which drops pointer identity and cancellation.
         getWindow().takeInputQueue(null);
@@ -38,46 +68,51 @@ public final class CrossingActivity extends GpuiInputActivity {
                     bottom = Math.max(bottom, cutout.getSafeInsetBottom());
                 }
             }
-            event(7, top/density, bottom/density, SystemClock.uptimeMillis(), 0);
+            event(7, -1, top/density, bottom/density, SystemClock.uptimeMillis(), 0);
             return view.onApplyWindowInsets(insets);
         });
     }
 
-    private void point(int action, float x, float y, long time) {
+    private void point(int action, int id, float x, float y, long time) {
         float scale = getResources().getDisplayMetrics().density;
-        event(action, x/scale, y/scale, time,
-                SystemClock.uptimeMillis()-time);
+        event(action, id, x/scale, y/scale, time, SystemClock.uptimeMillis()-time);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            first = e.getPointerId(0);
-        }
-        if (first < 0) return true;
-        int index = e.findPointerIndex(first);
-        if (index < 0 || action == MotionEvent.ACTION_CANCEL) {
-            point(3, 0, 0, e.getEventTime());
-            first = -1;
+        if (action == MotionEvent.ACTION_CANCEL) {
+            point(action, -1, 0, 0, e.getEventTime());
             return true;
         }
-        if (action == MotionEvent.ACTION_POINTER_DOWN) return true;
-        if (action == MotionEvent.ACTION_POINTER_UP) {
-            if (index != e.getActionIndex()) return true;
-            action = MotionEvent.ACTION_UP;
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_UP
+                && action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_POINTER_DOWN
+                && action != MotionEvent.ACTION_POINTER_UP) {
+            return super.dispatchTouchEvent(e);
         }
-        for (int i = 0; i < e.getHistorySize(); i++) {
-            point(2, e.getHistoricalX(index, i), e.getHistoricalY(index, i),
-                    e.getHistoricalEventTime(i));
+        // A pointer's array index can change when another finger lifts.
+        // Send each sample in timestamp order and let Rust own the gesture.
+        for (int h = 0; h < e.getHistorySize(); h++) {
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                point(MotionEvent.ACTION_MOVE, e.getPointerId(i), e.getHistoricalX(i, h),
+                        e.getHistoricalY(i, h), e.getHistoricalEventTime(h));
+            }
         }
-        point(action, e.getX(index), e.getY(index), e.getEventTime());
-        if (action == MotionEvent.ACTION_UP) first = -1;
+        if (action == MotionEvent.ACTION_MOVE) {
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                point(action, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime());
+            }
+        } else {
+            int i = e.getActionIndex();
+            // 4..7 are lifecycle and inset messages in the native bridge.
+            if (action == MotionEvent.ACTION_POINTER_DOWN) action = 8;
+            if (action == MotionEvent.ACTION_POINTER_UP) action = MotionEvent.ACTION_UP;
+            point(action, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime());
+        }
         return true;
     }
 
     private boolean signal(int action) {
-        first = -1;
-        return event(action, 0, 0, SystemClock.uptimeMillis(), 0);
+        return event(action, -1, 0, 0, SystemClock.uptimeMillis(), 0);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {

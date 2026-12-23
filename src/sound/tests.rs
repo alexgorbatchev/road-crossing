@@ -150,3 +150,104 @@ fn bloody_impacts_preempt_gameplay_and_stop_on_focus_loss_or_mute() {
         }
     }
 }
+
+fn race_session() -> Session {
+    use crate::input::{Event, Phase, Touch};
+    let mut s = Session::new(Game::new(77, Default::default()));
+    s.resize(800., 820.);
+    for x in [585., 200., 600.] {
+        for phase in [Phase::Down, Phase::Up] {
+            s.handle(Event::Touch(Touch {
+                id: 7,
+                phase,
+                x,
+                y: 90.,
+                time: 50,
+            }));
+        }
+    }
+    assert_eq!(s.race.as_ref().unwrap().stage, RaceStage::Countdown(3000));
+    s
+}
+
+#[test]
+fn race_pans_each_hop_and_never_silences_the_other_players_warning() {
+    for side in [0, 1] {
+        let mut s = race_session();
+        s.advance(3000);
+        let bus = Soundtrack::default();
+        let mut mixers = Default::default();
+        let mut out = [0.; 1742];
+        for g in &mut s.race.as_mut().unwrap().players {
+            g.cues.clear();
+        }
+        s.race.as_mut().unwrap().players[side].command(Direction::Up);
+        assert!(bus.publish(&mut s));
+        bus.read(&mut mixers, &mut out);
+        let mut energy = [0.; 2];
+        for (i, v) in out.iter().enumerate() {
+            energy[i % 2] += v * v;
+        }
+        assert!(energy[side] > 12. * energy[1 - side] && energy[1 - side] > 0.);
+        let pair = &mut s.race.as_mut().unwrap().players;
+        assert!(pair[side].cues.is_empty());
+        pair[side].mode = Mode::Impact(Cause::Train, 500);
+        pair[side].cues.push(Loss(Cause::Train));
+        pair[1 - side].cues.extend([Bell, Hop, Tick]);
+        bus.publish(&mut s);
+        bus.read(&mut mixers, &mut out);
+        assert_eq!(mixers[side].cursors[Hop.index()], usize::MAX);
+        assert_eq!(mixers[side].cursors[Loss(Cause::Train).index()], 871);
+        assert_eq!(mixers[1 - side].cursors[Bell.index()], 871);
+        assert!(out.iter().all(|v| v.abs() < 1.));
+    }
+}
+
+#[test]
+fn stereo_countdown_and_launch_stop_on_pause_mute_or_fold_without_stale_tails() {
+    use crate::input::Event;
+    let mut s = race_session();
+    let bus = Soundtrack::default();
+    let mut mixers = Default::default();
+    let mut out = [0.; 1920];
+    for cue in [Count, Count, Count, Start] {
+        assert!(bus.publish(&mut s));
+        bus.read(&mut mixers, &mut out);
+        assert!(rms(&out) > 0.05);
+        assert!(out.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
+        for m in &mixers {
+            assert_eq!(m.cursors[cue.index()], 960);
+        }
+        s.advance(1000);
+    }
+    for reason in 0..3 {
+        match reason {
+            0 => s.handle(Event::Back),
+            1 => s.game.settings.muted = true,
+            _ => s.resize(412., 892.),
+        }
+        assert!(!bus.publish(&mut s));
+        bus.read(&mut mixers, &mut out);
+        assert_eq!(rms(&out), 0.);
+        s.resize(800., 820.);
+        s.game.settings.muted = false;
+        if s.race.as_ref().unwrap().stage == RaceStage::Paused {
+            s.handle(Event::Back);
+        }
+        s.advance(3000);
+        for g in &mut s.race.as_mut().unwrap().players {
+            g.cues.clear();
+        }
+        bus.publish(&mut s);
+        bus.read(&mut mixers, &mut out);
+        assert_eq!(rms(&out), 0.);
+    }
+    s.race.as_mut().unwrap().players[0].cues.push(Hop);
+    bus.publish(&mut s);
+    bus.read(&mut mixers, &mut out);
+    assert!(rms(&out) > 0.05);
+    s.race = None;
+    assert!(bus.publish(&mut s));
+    bus.read(&mut mixers, &mut out);
+    assert_eq!(rms(&out), 0.);
+}

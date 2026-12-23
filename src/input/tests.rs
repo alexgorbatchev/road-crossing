@@ -10,7 +10,14 @@ fn session() -> Session {
 }
 
 fn point(s: &mut Session, phase: i32, x: f64, y: f64, time: u64) {
-    s.handle(Event::Touch { phase, x, y, time })
+    let phase = [Phase::Down, Phase::Up, Phase::Move, Phase::Cancel][phase as usize];
+    s.handle(Event::Touch(Touch {
+        id: 0,
+        phase,
+        x,
+        y,
+        time,
+    }))
 }
 
 fn tap(s: &mut Session, x: f64, y: f64) {

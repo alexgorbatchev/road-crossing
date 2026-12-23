@@ -11,20 +11,23 @@ pub enum Cue {
     Bell,
     Loss(Cause),
     Gore(Cause),
+    Count,
+    Start,
 }
 
 use crate::{
     course::{CLEAR, Kind, WARNING},
     game::{Game, Mode},
+    input::{RaceStage, Session},
 };
 use std::f32::consts::TAU;
 use std::sync::{
     LazyLock,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 pub const RATE: usize = 48000;
 use Cue::*;
-const CUES: [Cue; 15] = [
+const CUES: [Cue; 17] = [
     Hop,
     Bump,
     Step,
@@ -40,10 +43,12 @@ const CUES: [Cue; 15] = [
     Gore(Cause::Train),
     Gore(Cause::Water),
     Gore(Cause::Drift),
+    Count,
+    Start,
 ];
 
 impl Cue {
-    fn index(self) -> usize {
+    const fn index(self) -> usize {
         match self {
             Hop => 0,
             Bump => 1,
@@ -60,6 +65,8 @@ impl Cue {
             Gore(Cause::Train) => 12,
             Gore(Cause::Water) => 13,
             Gore(Cause::Drift) => 14,
+            Count => 15,
+            Start => 16,
         }
     }
     pub fn mask(self) -> u32 {
@@ -157,6 +164,8 @@ fn spatter(cause: Cause, t: f32, white: f32, low: f32, bass: f32) -> f32 {
 fn synth(cue: Cue) -> Vec<f32> {
     let ms = match cue {
         Gore(_) => 1100,
+        Count => 145,
+        Start => 370,
         _ => [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()],
     };
     let length = ms * RATE / 1000;
@@ -171,6 +180,8 @@ fn synth(cue: Cue) -> Vec<f32> {
             bass += 0.032 * (low - bass);
             let value = match cue {
                 Gore(cause) => spatter(cause, t, white, low, bass),
+                Count => 0.3 * pluck(t, 493.88, 29.) + 0.10 * pluck(t, 987.77, 30.),
+                Start => 0.22 * pluck(t, 987.77, 11.) + 0.16 * pluck(t - 0.055, 1479.98, 13.),
                 Hop => {
                     let phase = 392. * t + 1390. * t * t;
                     0.26 * (sine(phase) + 0.22 * sine(phase * 2.) + 0.07 * sine(phase * 3.))
@@ -311,8 +322,11 @@ impl Bus {
             self.silence();
             return;
         }
-        self.bed.store(Bed::at(g).packed(), Ordering::Relaxed);
-        let bits = g.cues.iter().fold(0, |bits, c| bits | c.mask());
+        self.send(Bed::at(g), &g.cues);
+    }
+    fn send(&self, bed: Bed, cues: &[Cue]) {
+        self.bed.store(bed.packed(), Ordering::Relaxed);
+        let bits = cues.iter().fold(0, |bits, c| bits | c.mask());
         self.commands
             .try_update(Ordering::Release, Ordering::Relaxed, |old| {
                 Some((old & !SILENCE) | bits)
@@ -329,6 +343,71 @@ impl Bus {
             return;
         }
         m.render(bits, Bed::unpack(self.bed.load(Ordering::Relaxed)), out)
+    }
+}
+
+/// A single Android output stream, with independent warning and impact
+/// voices. An impact resets only the mixer on the side where it happened.
+#[derive(Default)]
+pub struct Soundtrack {
+    buses: [Bus; 2],
+    split: AtomicBool,
+}
+
+impl Soundtrack {
+    pub fn silence(&self) {
+        for bus in &self.buses {
+            bus.silence();
+        }
+    }
+
+    /// Submit each cue once, including on frames where sound is disabled.
+    pub fn publish(&self, session: &mut Session) -> bool {
+        let enabled = session.animate() && !session.game.settings.muted;
+        let split = session.race.is_some();
+        if !enabled || split != self.split.load(Ordering::Relaxed) {
+            self.silence();
+        }
+        if let Some(race) = &mut session.race {
+            for (bus, game) in self.buses.iter().zip(&mut race.players) {
+                if enabled {
+                    match race.stage {
+                        RaceStage::Countdown(_) => bus.send(Bed::default(), &game.cues),
+                        RaceStage::Finishing if game.mode == Mode::Play => bus.silence(),
+                        _ => bus.publish(game),
+                    }
+                }
+                game.cues.clear();
+            }
+        } else if enabled {
+            self.buses[0].publish(&session.game);
+        }
+        session.game.cues.clear();
+        self.split.store(split, Ordering::Release);
+        enabled
+    }
+
+    pub fn read(&self, mixers: &mut [Mixer; 2], out: &mut [f32]) {
+        if !self.split.load(Ordering::Acquire) {
+            self.buses[0].read(&mut mixers[0], out);
+            return;
+        }
+        // Bounded scratch space even if the device changes its burst size.
+        // Keep some crossfeed so both sides remain audible on one speaker.
+        let mut second = [0.; 512];
+        for block in out.chunks_mut(second.len()) {
+            self.buses[0].read(&mut mixers[0], block);
+            self.buses[1].read(&mut mixers[1], &mut second[..block.len()]);
+            for (a, b) in block
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(second.as_chunks::<2>().0)
+            {
+                a[0] = 0.78 * a[0] + 0.2 * b[0];
+                a[1] = 0.2 * a[1] + 0.78 * b[1];
+            }
+        }
     }
 }
 
@@ -364,13 +443,13 @@ impl Mixer {
         self.duck = 1.
     }
     pub fn render(&mut self, bits: u32, target: Bed, out: &mut [f32]) {
-        const LOSS_MASK: u32 = (1 << CUES.len()) - (1 << 8);
+        const LOSS_MASK: u32 = (1 << Count.index()) - (1 << Loss(Cause::Traffic).index());
         let loss = bits & LOSS_MASK != 0;
         if loss {
             self.reset()
         }
         for (i, pos) in self.cursors.iter_mut().enumerate() {
-            if bits & (1 << i) != 0 && (!loss || i >= 8) {
+            if bits & (1 << i) != 0 && (!loss || LOSS_MASK & (1 << i) != 0) {
                 *pos = 0
             }
         }

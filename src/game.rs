@@ -100,6 +100,7 @@ pub struct Game {
     pub initial_best: i32,
     pub settings: Settings,
     pub bloody: bool,
+    pub(crate) racer: Option<usize>,
     pub(crate) impact_speed: f64,
     pub mode: Mode,
     pub facing: Direction,
@@ -137,6 +138,7 @@ impl Game {
             initial_best: settings.best,
             settings,
             bloody: false,
+            racer: None,
             impact_speed: 0.,
             mode: Mode::Play,
             facing: Direction::Up,
@@ -300,7 +302,7 @@ impl Game {
             if self.score % 15 == 0 {
                 self.level_until = self.time + 950
             }
-            if self.score > self.settings.best {
+            if self.racer.is_none() && self.score > self.settings.best {
                 if self.settings.best == self.initial_best {
                     self.record_until = self.time + 1000;
                     self.cues.push(Cue::Best)

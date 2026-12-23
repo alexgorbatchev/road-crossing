@@ -1,3 +1,4 @@
+mod race;
 use super::*;
 use crate::{
     course::{Kind, PERIOD, TRAIN_SPEED, WARNING},

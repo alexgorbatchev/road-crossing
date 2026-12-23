@@ -15,7 +15,7 @@ mod world;
 
 use crate::{
     game::Game,
-    input::{Layout, Rect},
+    input::{Layout, Race, Rect, Session},
 };
 use model::{Model, Pose};
 use stamp::Figure;
@@ -135,17 +135,46 @@ impl Renderer {
     /// Render directly into a reused internal BGRA framebuffer and return a
     /// borrowed slice, avoiding per-frame full-screen heap allocations.
     pub fn frame(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> &[u8] {
+        self.frame_with_hud(g, layout, w, h, None)
+    }
+
+    /// Each board has a separate cache and renders at its actual pixel width.
+    pub fn board(&mut self, session: &Session, side: usize, w: u32, h: u32) -> &[u8] {
+        let mut layout = session.layout;
+        let Some(race) = &session.race else {
+            return self.frame(&session.game, layout, w, h);
+        };
+        if layout.supports_race() {
+            layout.w *= 0.5;
+        }
+        self.frame_with_hud(
+            &race.players[side],
+            layout,
+            w,
+            h,
+            Some((race, side, session.layout.supports_race())),
+        )
+    }
+
+    fn frame_with_hud(
+        &mut self,
+        g: &Game,
+        layout: Layout,
+        w: u32,
+        h: u32,
+        race: Option<(&Race, usize, bool)>,
+    ) -> &[u8] {
         let recycled = self
             .frame
             .take()
             .filter(|f| f.width() == w && f.height() == h);
-        let target = self.render_into_pixmap(g, layout, w, h, recycled);
+        let target = self.render_into_pixmap(g, layout, w, h, recycled, race);
         self.frame.insert(target).data()
     }
 
     /// Render directly into a fresh owned BGRA `Vec<u8>` with no extra copy.
     pub fn render(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> Vec<u8> {
-        self.render_into_pixmap(g, layout, w, h, None).take()
+        self.render_into_pixmap(g, layout, w, h, None, None).take()
     }
 
     /// The platform retains the displayed image while gameplay is suspended.
@@ -162,6 +191,7 @@ impl Renderer {
         w: u32,
         h: u32,
         recycled: Option<Pixmap>,
+        race: Option<(&Race, usize, bool)>,
     ) -> Pixmap {
         let reused_surface = recycled.is_some();
         let surface =
@@ -204,7 +234,11 @@ impl Renderer {
             rec.terrain_end = rec.cmds.len();
         }
         c.world(g, layout);
-        c.hud(g, layout);
+        if let Some((race, side, split)) = race {
+            c.race_hud(race, side, layout, split);
+        } else {
+            c.hud(g, layout);
+        }
 
         let mut list = c.record.take().unwrap();
         let mut target = c.surface;

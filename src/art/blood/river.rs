@@ -193,15 +193,7 @@ impl Canvas<'_> {
                 .scaled(1. - 0.15 * progress)
                 .yaw(0.28 + PI * (1. - progress).powi(2))
                 .roll(0.28 * (TAU * progress).sin());
-            fox::draw_body(
-                &mut m,
-                pose,
-                g.time,
-                0.84 * progress,
-                0.65 * progress,
-                0.,
-                0.18,
-            );
+            fox::draw_body(&mut m, pose, g, 0.84 * progress, 0.65 * progress, 0., 0.18);
             m.draw(self);
         }
     }

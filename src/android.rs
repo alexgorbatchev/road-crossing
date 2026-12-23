@@ -1,7 +1,7 @@
 use crate::{
     art::Renderer,
     game::{Game, Settings},
-    input::{Event, Session},
+    input::{Event, Phase, Session, Touch},
     playback::{self, Playback},
 };
 use android_activity::AndroidApp;
@@ -30,6 +30,7 @@ extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
     kind: i32,
+    id: i32,
     x: f32,
     y: f32,
     time: i64,
@@ -47,12 +48,19 @@ extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
         }
         6 => Event::Focus(true),
         7 => Event::Insets(x, y),
-        phase => Event::Touch {
-            phase,
+        _ => Event::Touch(Touch {
+            id,
+            phase: match kind {
+                0 => Phase::Down,
+                1 => Phase::Up,
+                2 => Phase::Move,
+                8 => Phase::Additional,
+                _ => Phase::Cancel,
+            },
             x,
             y,
             time: time as u64,
-        },
+        }),
     };
     let at = Instant::now() - Duration::from_millis(age.clamp(0, 10000) as u64);
     let _ = INPUT.0.try_send(Timed(at, event));
@@ -72,43 +80,49 @@ impl Bands {
         &mut self,
         window: &mut Window,
         bounds: Bounds<gpui::Pixels>,
-        pixels: &[u8],
-        width: u32,
+        boards: &[(&[u8], u32)],
         height: u32,
     ) {
         let scale = window.scale_factor();
         let logical = |n: u32| px(n as f32 / scale);
-        let stride = width as usize * 4;
-        let count = height.div_ceil(BAND_HEIGHT) as usize;
-        for (i, data) in pixels.chunks(stride * BAND_HEIGHT as usize).enumerate() {
-            let rows = (data.len() / stride) as u32;
-            let buffer = image::RgbaImage::from_raw(width, rows, data.to_vec())
-                .expect("one BGRA pixel per sample");
-            let mut strip = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
-            if let Some(&id) = self.slots.get(i) {
-                // drop_image identifies an atlas entry by ID and frame index.
-                // Reuse this single-frame handle to retire rows lost on resize.
-                while self.slots.len() > count {
-                    Arc::get_mut(&mut strip).unwrap().id = self.slots.pop().unwrap();
+        let per_board = height.div_ceil(BAND_HEIGHT) as usize;
+        let count = per_board * boards.len();
+        let mut x = 0;
+        for (side, &(pixels, width)) in boards.iter().enumerate() {
+            let stride = width as usize * 4;
+            for (i, data) in pixels.chunks(stride * BAND_HEIGHT as usize).enumerate() {
+                let slot = side * per_board + i;
+                let rows = (data.len() / stride) as u32;
+                let buffer = image::RgbaImage::from_raw(width, rows, data.to_vec())
+                    .expect("one BGRA pixel per sample");
+                let mut strip = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
+                if let Some(&id) = self.slots.get(slot) {
+                    // drop_image identifies an atlas entry by ID and frame index.
+                    // Reuse this single-frame handle to retire rows lost on resize.
+                    while self.slots.len() > count {
+                        Arc::get_mut(&mut strip).unwrap().id = self.slots.pop().unwrap();
+                        let _ = window.drop_image(strip.clone());
+                    }
+                    Arc::get_mut(&mut strip).unwrap().id = id;
                     let _ = window.drop_image(strip.clone());
+                } else {
+                    self.slots.push(strip.id);
                 }
-                Arc::get_mut(&mut strip).unwrap().id = id;
-                let _ = window.drop_image(strip.clone());
-            } else {
-                self.slots.push(strip.id);
+                let y = i as u32 * BAND_HEIGHT;
+                let band = Bounds::new(
+                    bounds.origin + point(logical(x), logical(y)),
+                    gpui::size(logical(width), logical(rows)),
+                );
+                let _ = window.paint_image(band, band, Default::default(), strip, 0, false);
             }
-            let y = i as u32 * BAND_HEIGHT;
-            let band = Bounds::new(
-                bounds.origin + point(px(0.), logical(y)),
-                gpui::size(logical(width), logical(rows)),
-            );
-            let _ = window.paint_image(band, band, Default::default(), strip, 0, false);
+            x += width;
         }
     }
 }
 
 struct Root {
     renderer: Renderer,
+    right: Option<Renderer>,
     playback: Playback,
     session: Session,
     last: Instant,
@@ -147,6 +161,7 @@ impl Root {
         log::info!("Run seed={seed} epoch={epoch}");
         Self {
             renderer: Renderer::default(),
+            right: None,
             playback: Playback::new(),
             session: Session::new(game),
             last: Instant::now(),
@@ -168,8 +183,9 @@ impl Root {
             } else {
                 // Both lifecycle events can arrive before the next rendered
                 // frame. Discard the old stream before lifting its mute.
-                self.playback.update(&self.session.game, false);
+                self.playback.stop();
                 self.renderer.release_frame();
+                self.right = None;
             }
         }
         self.session.handle(event);
@@ -184,10 +200,8 @@ impl Root {
         self.drain();
         self.tick(Instant::now());
         EXIT.store(self.session.can_leave(), Ordering::Release);
-        let g = &mut self.session.game;
-        self.playback.update(g, self.session.active);
-        g.cues.clear();
-        let data = g.settings.save();
+        self.playback.update(&mut self.session);
+        let data = self.session.game.settings.save();
         if data != self.stored {
             let temp = self.file.with_extension("tmp");
             match fs::write(&temp, &data).and_then(|()| fs::rename(temp, &self.file)) {
@@ -200,8 +214,10 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
-        self.session.layout.w = f32::from(size.width).max(1.) as f64;
-        self.session.layout.h = f32::from(size.height).max(1.) as f64;
+        self.session.resize(
+            f32::from(size.width).max(1.) as f64,
+            f32::from(size.height).max(1.) as f64,
+        );
         self.update();
         if self.session.animate() {
             window.request_animation_frame();
@@ -214,12 +230,27 @@ impl Render for Root {
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 view.update(cx, |root, _| {
-                    let pixels = root
-                        .renderer
-                        .frame(&root.session.game, root.session.layout, w, h);
-                    root.bands.paint(window, bounds, pixels, w, h);
+                    let split = root.session.race.is_some() && root.session.layout.supports_race();
+                    let width = if split { w / 2 } else { w };
+                    let left = root.renderer.board(&root.session, 0, width, h);
+                    if split {
+                        let right = root.right.get_or_insert_default().board(
+                            &root.session,
+                            1,
+                            w - width,
+                            h,
+                        );
+                        root.bands
+                            .paint(window, bounds, &[(left, width), (right, w - width)], h);
+                    } else {
+                        root.right = None;
+                        root.bands.paint(window, bounds, &[(left, w)], h);
+                    }
                     if !root.session.animate() {
                         root.renderer.release_frame();
+                        if let Some(renderer) = &mut root.right {
+                            renderer.release_frame();
+                        }
                     }
                 });
             },

@@ -9,8 +9,13 @@ const LIGHT: Color = 0xff983c;
 const RUST: Color = 0xc44729;
 const PAW: Color = 0x472136;
 const BLACK: Color = 0x1c152a;
-const SCARF: Color = 0x32e2d4;
-const PACK: Color = 0x147d98;
+pub(super) fn uniform(g: &Game) -> (Color, Color, Color) {
+    if g.racer == Some(1) {
+        (GOLD, 0x8b3461, 0xe48320)
+    } else {
+        (0x32e2d4, 0x147d98, 0x19b9c1)
+    }
+}
 
 impl Canvas<'_> {
     fn impact(&mut self, (u, v): Point, cause: Cause, t: f64) {
@@ -220,18 +225,20 @@ fn draw_courier(m: &mut Model, g: &Game) {
         .map_or(0., |u| 6.75 * u * (1. - u).powi(2));
     let (angle, look, trail) = turn(g, t);
     let hips = Pose::new().yaw(angle);
-    draw_body(m, hips, g.time, lift, recoil, look, trail);
+    draw_body(m, hips, g, lift, recoil, look, trail);
 }
 
 pub(super) fn draw_body(
     m: &mut Model,
     hips: Pose,
-    time: u64,
+    g: &Game,
     lift: f64,
     recoil: f64,
     look: f64,
     trail: f64,
 ) {
+    let time = g.time;
+    let (scarf, pack, trim) = uniform(g);
     let t = time as f64 * 0.001;
     let breath = (t * 3.9).sin();
     let body = hips
@@ -274,13 +281,13 @@ pub(super) fn draw_body(
         spine.at(0., 0.212, 0.032),
         (0.276, 0.148, 0.227),
         0.024,
-        PACK,
+        pack,
     );
     m.solid(
         spine.at(0., 0.237, 0.093),
         (0.299, 0.14, 0.102),
         0.017,
-        SCARF,
+        scarf,
     );
     m.solid(
         spine.at(0., 0.313, 0.047),
@@ -289,7 +296,7 @@ pub(super) fn draw_body(
         GOLD,
     );
     let collar = spine.at(0., 0., 0.129);
-    m.solid(collar, (0.46, 0.396, 0.112), 0.035, SCARF);
+    m.solid(collar, (0.46, 0.396, 0.112), 0.035, scarf);
     m.solid(
         collar
             .at(-0.2, 0.05, 0.)
@@ -297,7 +304,7 @@ pub(super) fn draw_body(
             .at(0., 0., -0.09),
         (0.112, 0.113, 0.238),
         0.017,
-        0x19b9c1,
+        trim,
     );
 
     let head = collar

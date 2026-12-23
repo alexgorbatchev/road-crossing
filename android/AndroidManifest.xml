@@ -8,7 +8,7 @@
              that activity alive through resource overlays and display changes. -->
         <activity android:name="dev.gpui.mobile.CrossingActivity"
             android:exported="true" android:launchMode="singleTask"
-            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="allKnown">
             <meta-data android:name="android.app.lib_name" android:value="road_crossing"/>
             <intent-filter>

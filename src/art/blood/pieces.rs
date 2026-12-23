@@ -140,8 +140,9 @@ fn draw_part(m: &mut Model, g: &Game, part: Part, p: Pose) {
             m.solid(p.at(0., 0.128, 0.), (0.073, 0.112, 0.078), 0.016, RED);
         }
         Part::Pack => {
-            m.solid(p, (0.31, 0.176, 0.272), 0.026, 0x147d98);
-            m.solid(p.at(0., -0.03, 0.076), (0.32, 0.17, 0.12), 0.021, 0x32e2d4);
+            let (scarf, pack, _) = fox::uniform(g);
+            m.solid(p, (0.31, 0.176, 0.272), 0.026, pack);
+            m.solid(p.at(0., -0.03, 0.076), (0.32, 0.17, 0.12), 0.021, scarf);
             m.solid(p.at(0., -0.114, 0.), (0.077, 0.035, 0.085), 0.012, GOLD);
         }
     }

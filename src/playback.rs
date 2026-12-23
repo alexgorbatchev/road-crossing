@@ -1,6 +1,6 @@
 use crate::{
-    game::{Game, Mode},
-    sound::{Bus, Mixer, RATE},
+    input::Session,
+    sound::{Mixer, RATE, Soundtrack},
 };
 use ndk::audio::{
     AudioCallbackResult, AudioFormat, AudioPerformanceMode, AudioStream, AudioStreamBuilder,
@@ -23,7 +23,7 @@ pub fn regain() {
 }
 
 pub struct Playback {
-    bus: Arc<Bus>,
+    bus: Arc<Soundtrack>,
     stream: Option<AudioStream>,
     retry: Instant,
     underruns: i32,
@@ -39,7 +39,7 @@ impl Playback {
     }
     fn open(&self) -> Option<AudioStream> {
         let bus = self.bus.clone();
-        let mut mixer = Mixer::default();
+        let mut mixers = [Mixer::default(), Mixer::default()];
         let stream = AudioStreamBuilder::new()
             .ok()?
             .format(AudioFormat::PCM_Float)
@@ -55,7 +55,7 @@ impl Playback {
                 if INTERRUPTED.load(Ordering::Acquire) {
                     samples.fill(0.);
                 } else {
-                    bus.read(&mut mixer, samples);
+                    bus.read(&mut mixers, samples);
                 }
                 AudioCallbackResult::Continue
             }))
@@ -70,12 +70,12 @@ impl Playback {
         stream.request_start().ok()?;
         Some(stream)
     }
-    pub fn update(&mut self, g: &Game, active: bool) {
-        if !active
-            || g.settings.muted
-            || matches!(g.mode, Mode::Pause | Mode::Confirm | Mode::Result(_))
-        {
-            self.bus.silence();
+    pub fn stop(&mut self) {
+        self.bus.silence();
+        self.stream = None;
+    }
+    pub fn update(&mut self, session: &mut Session) {
+        if !self.bus.publish(session) {
             self.stream = None;
             return;
         }
@@ -93,18 +93,20 @@ impl Playback {
                 self.retry = Instant::now() + Duration::from_secs(2)
             }
         }
-        if let Some(stream) = &self.stream {
-            let misses = stream.x_run_count();
-            if misses > self.underruns {
-                let frames = stream.buffer_size_in_frames() + stream.frames_per_burst();
-                let _ = stream.set_buffer_size_in_frames(frames);
-                self.underruns = misses;
-                log::warn!(
-                    "Audio underruns={misses} buffer={}",
-                    stream.buffer_size_in_frames()
-                );
-            }
-            self.bus.publish(g)
+        let Some(stream) = &self.stream else {
+            // A retry must not replay events from the disconnected interval.
+            self.bus.silence();
+            return;
+        };
+        let misses = stream.x_run_count();
+        if misses > self.underruns {
+            let frames = stream.buffer_size_in_frames() + stream.frames_per_burst();
+            let _ = stream.set_buffer_size_in_frames(frames);
+            self.underruns = misses;
+            log::warn!(
+                "Audio underruns={misses} buffer={}",
+                stream.buffer_size_in_frames()
+            );
         }
     }
 }

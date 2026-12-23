@@ -1,6 +1,6 @@
 # Road Crossing gameplay
 
-**Single-player Android game.** Guide a fox courier across a changing course. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. The [build and playtest guide](docs/playtest.md) explains how to check the chosen controls, hitboxes, level progression and sounds.
+Guide a fox courier across a changing course in solo play or a local race on one Android device. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. The [build and playtest guide](docs/playtest.md) explains how to check the chosen controls, hitboxes, level progression and sounds.
 
 ## The objective
 
@@ -10,9 +10,9 @@ Start on a grassy bank. Watch the lanes ahead, find a gap and tap to hop. Someti
 
 ## Start and controls
 
-Open the game in portrait orientation. The starting view shows the course, a single player character, a score of zero, the saved best and a short prompt to tap or swipe. Traffic and water move while you watch. The character is safe until the first move. The first valid gesture both starts the run and moves the character.
+The game opens in solo play. Phones use portrait orientation. A large, nearly square inner screen works in either orientation. The starting view shows the course, a fox, a score of zero, the saved best and a short prompt to tap or swipe. Traffic and water move while you watch. The character is safe until the first move. The first valid move both starts the run and moves the character.
 
-The whole game surface acts as an invisible controller. A tap near the bottom corner does the same thing as a tap over the character or score. Players can swipe anywhere on the playfield and keep their thumbs clear of approaching hazards. Show no joystick, direction buttons or touch zones. Only a pause button in the upper corner intercepts game touches. Keep its 48 × 48 dp target clear of the score, cutout and system bars. Android retains its system gestures. Put the sound toggle in the pause menu.
+The whole game surface acts as an invisible controller. A tap near the bottom corner does the same thing as a tap over the character or score. Players can swipe anywhere on the playfield and keep their thumbs clear of approaching hazards. Show no joystick or direction buttons. Only the pause button and the optional **2 Players** button intercept touches on the starting field. Keep the pause target at least 48 × 48 dp and clear of the score, cutout and system bars. Android retains its system gestures. Put the sound toggle in the pause menu.
 
 | Gesture | Result |
 | --- | --- |
@@ -24,11 +24,21 @@ The whole game surface acts as an invisible controller. A tap near the bottom co
 
 Directions follow the grid. Up means toward the far bank even though the lanes slope across the display. The character faces the last accepted direction. There are no diagonal moves, double jumps or automatic repeated hops.
 
-- Track the first finger only. Ignore additional fingers until all fingers lift. Cancellation discards any uncommitted gesture. A move already launched completes normally.
+- In solo play, track the first finger only. Ignore additional fingers until all fingers lift. Cancellation discards any uncommitted gesture. A move already launched completes normally.
 - A release within 250 ms counts as a tap if the finger stayed less than 24 dp from its starting point. A longer stationary press does nothing.
 - Reaching 24 dp of straight-line displacement commits one swipe immediately. Use the axis with the larger absolute displacement, favoring vertical movement on a tie. Lifting that finger cannot also trigger a tap.
 - A touch belongs to the surface where it starts. Dragging across pause during a swipe cannot open the menu. On pause, resume, loss or retry, discard unfinished gestures and wait for all fingers to lift before accepting new input.
 - Use a 200 ms hop followed by 67 ms of recovery on the landing tile. The fastest repeat interval is 267 ms, close to the observed eight-frame bursts. Ignore moves committed in the first 167 ms after takeoff. During the remaining 100 ms, queue the first direction and discard later inputs. At 267 ms validate the queued move from the current position and launch it if legal. A log carries its rider during recovery. Vehicle contact and drift still apply. Clear the queue on pause, loss or restart.
+
+## Two players
+
+Offer **2 Players** on the starting bank before the first move when the shorter side of the window is at least 600 dp and the longer side is at most 4/3 of it. This gives each player at least 300 dp across and room to see approaching traffic. Use the available window size so the option also works on similar foldables and tablets.
+
+Player 1 takes the mint left board. Player 2 takes the gold right board. Each player taps their half to get ready. Freeze the course for a shared three-second countdown and ignore early moves. Use the same course and starting time on both sides, with independent cameras, gestures, buffers and collision checks. Each side follows the first finger that touches it until that finger lifts, even if it crosses the divider.
+
+Each fox gets one life. The highest safe landing wins. If the leader goes out, show the trailing player the score needed to win. Finish as soon as the survivor leads or both players are out. Let any impact animation finish before showing the verdict. Equal final scores are a draw. **Rematch** returns both players to the ready screen on a new course. **Solo** restores the original starting bank. Race scores never update the saved solo best.
+
+Either pause button, Android Back, a change of window size or loss of focus pauses a live race. Unfold to see both boards again and tap **Resume** for a fresh countdown. **Exit to Solo** asks before abandoning a live race. The sound setting applies to both sides and survives relaunch. Center the countdown and start tones. Pan movement, impacts and warnings toward the corresponding player while keeping a quieter signal on the other speaker.
 
 ## Space and movement
 
@@ -104,7 +114,7 @@ Give the first track a clear bank on both sides. At the speed cap, vary directio
 
 Check each group in both directions. A player must be able to reach the opposite rest row from every accessible approach tile, with sideways movement and waiting allowed. Include blockers, moving supports, the hop duration and train warnings in the check. Require a route within eight seconds from arrival with a window of at least 300 ms to begin the crossing. Reject impossible groups and substitute an open bank if generation runs out of candidates. Never require a blind jump into a lane outside the camera.
 
-## Score, loss and retry
+## Solo score, loss and retry
 
 The score equals the greatest row number reached **alive at touchdown**. Moving sideways, riding a log, waiting, retreating and revisiting a row give no points. For example, landing on rows 1, 2, 1, 2 and 3 produces scores of 1, 2, 2, 2 and 3. If a truck hits the player on the way to row 4, the final score stays at 3.
 
@@ -116,7 +126,7 @@ When a run ends, stop accepting moves, clear pending input and play one short ef
 
 ### Optional bloody mode
 
-Tap the **Paused** heading five consecutive times to switch modes. Use the normal tap thresholds. A different touch, cancelled gesture, swipe, long press, focus change or leaving the pause screen breaks the sequence. The fifth tap turns the heading red and labels it **Bloody mode**. Five more taps on that heading turn it off. The pause button stays red during play. Keep this choice across retries and restarts of a run. Start each new app process with the mode off.
+Tap the solo **Paused** heading five consecutive times to switch modes. Use the normal tap thresholds. A different touch, cancelled gesture, swipe, long press, focus change or leaving the pause screen breaks the sequence. The fifth tap turns the heading red and labels it **Bloody mode**. Five more taps on that heading turn it off. The pause button stays red during play. Keep this choice across retries and restarts of a run. Both racers inherit the solo setting. Start each new app process with the mode off.
 
 Keep movement, collisions, side bumps, scoring and the sound setting unchanged. On a fatal hit, freeze player input and score as usual. Give the animation 1.2 seconds before showing the result so the debris has time to fall. A bumper scatters the courier and pack. A train sends bones and sparks along the track. Missing a landing triggers a single bite, while drifting off a log attracts a school of fish. Synchronize the sound and spray at 65, 20, 250 and 340 ms respectively. Require a fresh touch on **Retry** in both modes.
 
@@ -144,7 +154,7 @@ Give loss and warnings priority over movement and engine sounds. Stop loops on p
 
 ## Playtest checks
 
-- Tap near each corner and over the score. Confirm one forward hop everywhere except the pause target. Start a swipe outside pause and drag through it. Confirm the menu stays closed.
+- Tap near each corner and over the score. Confirm one forward hop everywhere except visible buttons. Start a swipe outside pause and drag through it. Confirm the menu stays closed.
 - Submit a second move 150 ms after takeoff and then another at 180 ms. Only the latter should launch at 267 ms. Repeat with a pause at 220 ms and confirm the queued move is discarded.
 - Reach row 15, retreat and return. Confirm level 2 appears once, the best stays at 15 on a fresh install and nearby vehicles maintain speed. Cross rows 75 and 90 to verify that the level advances from 6 to 7 while the speed cap stays fixed.
 - Time a normal lane across the full strip in levels 1 and 6. Expect 4.5 and 2 seconds. Check a four-tile gap in the fastest lane and verify the 373 ms start window.

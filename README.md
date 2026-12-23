@@ -1,4 +1,4 @@
-`Road Crossing` is a single-player Android game for quick, one-handed runs. Guide a fox courier across traffic, rivers and railways and try to beat your best score. The game began as a hackweek challenge at an SF AI meetup.
+`Road Crossing` is an Android game for quick, one-handed runs or a two-player race on an unfolded phone. Guide a fox courier across traffic, rivers and railways. The game began as a hackweek challenge at an SF AI meetup.
 
 **[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.0.5/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.0.5](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.0.5)
 
@@ -37,6 +37,7 @@ Some borrow the whole road and river. Others borrow a single crossing, like the 
 - **Play anywhere on the field.** Tap to hop forward or swipe in any of four directions. Keep your thumb away from the next hazard.
 - **Read the traffic.** Watch the gaps, ride moving logs and wait for trains to clear. Lights and arrows carry the warnings when sound is off.
 - **Beat your own record.** Each new row reached safely scores one point. Retry gives you a fresh course and keeps your best.
+- **Race a friend.** Unfold the phone and tap **2 Players** before the first hop. Each player taps their half when ready. After the countdown, tap or swipe on your own side. Both foxes face the same traffic.
 
 # How It Works
 
@@ -45,6 +46,12 @@ Some borrow the whole road and river. Others borrow a single crossing, like the 
 3. Land on a bank to wait, a log to ride the current or a stone to stay put. A hop over water is safe until landing.
 4. Tap pause or press Back during a run. Resume gives you three seconds to read the frozen scene.
 5. On a loss, check the cause and final score. Tap **Retry** to start again.
+
+## Two players on one screen
+
+Play side by side with one life each. The highest safe row wins. If one fox is out, the other can keep going until they beat that score or lose their own life. Equal final scores are a draw. Tap **Rematch** for a new course or **Solo** to return to the starting bank. Your solo best stays separate.
+
+Either player can pause both boards. Folding the phone holds the scores on the cover screen. Unfold and tap **Resume** to continue. Solo is the default on every screen. The race option appears on a large, nearly square window, including the inner display of a Pixel Pro Fold.
 
 # How it Really Works
 

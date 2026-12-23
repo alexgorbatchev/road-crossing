@@ -1,3 +1,4 @@
+mod race;
 use super::*;
 use crate::game::{Cause, Mode};
 use tiny_skia::{LineCap, LineJoin, Stroke};
@@ -14,6 +15,7 @@ pub(super) struct Header {
     highlight: bool,
     playing: bool,
     bloody: bool,
+    racer: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -268,7 +270,8 @@ impl Canvas<'_> {
             score: g.score,
             best: g.settings.best,
             highlight: g.record_until > g.time,
-            playing: g.mode == Mode::Play,
+            playing: g.racer.is_none() && g.mode == Mode::Play,
+            racer: g.racer,
             bloody: g.bloody,
         };
         // The header is stationary between landings. Compose its native
@@ -294,7 +297,11 @@ impl Canvas<'_> {
                 .unwrap_or_else(|| Pixmap::new(width, height).unwrap());
             let saved_record = self.record.take();
             std::mem::swap(&mut layer_pixmap, &mut self.surface);
-            self.numbers(g, pause.1);
+            if let Some(side) = key.racer {
+                self.race_numbers(g, side, pause.1);
+            } else {
+                self.numbers(g, pause.1);
+            }
             if key.playing {
                 self.pause_button(pause, g.bloody);
             }
@@ -347,12 +354,15 @@ impl Canvas<'_> {
             *p = over(*p, src, false);
         }
     }
+    fn score_panel(&mut self, g: &Game, x: f64, y: f64, accent: Color) {
+        self.panel(Rect(x, y, 117., 41.), 11., INK);
+        self.label(x + 29., y + 20., 24.5, 48., &g.score.to_string(), CREAM);
+        self.rounded(Rect(x + 57., y + 7., 1.4, 27.), 0.7, 0x47637c, 255);
+        self.label(x + 87., y + 11., 8.5, 46., "LEVEL", accent);
+        self.label(x + 87., y + 27.5, 14., 45., &g.level().to_string(), CREAM);
+    }
     fn numbers(&mut self, g: &Game, y: f64) {
-        self.panel(Rect(11., y, 117., 41.), 11., INK);
-        self.label(40., y + 20., 24.5, 48., &g.score.to_string(), CREAM);
-        self.rounded(Rect(68., y + 7., 1.4, 27.), 0.7, 0x47637c, 255);
-        self.label(98., y + 11., 8.5, 46., "LEVEL", MINT);
-        self.label(98., y + 27.5, 14., 45., &g.level().to_string(), CREAM);
+        self.score_panel(g, 11., y, MINT);
         let record = g.record_until > g.time;
         self.panel(
             Rect(135., y, 73., 41.),
@@ -468,6 +478,18 @@ impl Canvas<'_> {
         let pause = self.logical(l.pause());
         self.header(g, pause);
         if g.mode == Mode::Play {
+            if !g.started && l.supports_race() {
+                let r = self.logical(l.two_players());
+                self.panel(r, 11., GOLD);
+                self.label(
+                    r.0 + r.2 / 2.,
+                    r.1 + r.3 / 2.,
+                    12.,
+                    r.2 - 14.,
+                    "2 PLAYERS",
+                    INK,
+                );
+            }
             self.live(g, pause, depth);
             return;
         }
@@ -477,26 +499,11 @@ impl Canvas<'_> {
         self.dim(0., self.height, 135);
         let m = self.height / 2.;
         if let Mode::Countdown(left) = g.mode {
-            self.panel(Rect(146., m - 39., 68., 73.), 20., GOLD);
-            self.label(
-                180.,
-                m - 7.,
-                35.,
-                46.,
-                &left.div_ceil(1000).to_string(),
-                INK,
-            );
-            self.rounded(Rect(159., m + 21., 42., 3.), 1.5, 0xd88831, 255);
-            self.rounded(
-                Rect(159., m + 21., 42. * left as f64 / 3000., 3.),
-                1.5,
-                INK,
-                255,
-            );
+            self.countdown(left);
             return;
         }
         let unit = self.scale * l.menu_scale();
-        let bar @ Rect(x, y, width, _) = self.logical(l.menu_header());
+        let width = self.logical(l.menu_header()).2;
         let title = match g.mode {
             Mode::Pause if g.bloody => "Bloody mode",
             Mode::Pause => "Paused",
@@ -507,33 +514,10 @@ impl Canvas<'_> {
             Mode::Result(Cause::Train) => "Hit by a train",
             _ => return,
         };
-        self.panel(Rect(x, y, width, 279. * unit), 21., CREAM);
-        let color = if g.bloody { CHERRY } else { INK };
-        self.rounded(bar, 21., color, 255);
-        self.rect(x, y + 37. * unit, width, 28. * unit, color);
-        self.label(180., y + 32. * unit, 22., width - 66., title, CREAM);
-        if g.bloody {
-            self.bloody_trim(bar);
-        } else {
-            for x in [x + 15., x + width - 15.] {
-                self.circle(x, y + 33. * unit, 4.4, SHADOW, 255);
-                self.circle(x, y + 32. * unit, 3.4, GOLD, 255);
-            }
-        }
+        self.menu_card(l, title, g.bloody);
         match g.mode {
             Mode::Pause => {
-                self.button(l, 0, "RESUME", GOLD, Symbol::Play);
-                self.button(
-                    l,
-                    1,
-                    if g.settings.muted {
-                        "SOUND OFF"
-                    } else {
-                        "SOUND ON"
-                    },
-                    MINT,
-                    Symbol::Speaker(g.settings.muted),
-                );
+                self.pause_controls(l, g.settings.muted);
                 self.button(l, 2, "RESTART", INK, Symbol::Restart)
             }
             Mode::Confirm => {
@@ -574,6 +558,55 @@ impl Canvas<'_> {
                 self.button(l, 2, "RETRY", GOLD, Symbol::Restart)
             }
             _ => {}
+        }
+    }
+
+    fn pause_controls(&mut self, l: Layout, muted: bool) {
+        self.button(l, 0, "RESUME", GOLD, Symbol::Play);
+        self.button(
+            l,
+            1,
+            if muted { "SOUND OFF" } else { "SOUND ON" },
+            MINT,
+            Symbol::Speaker(muted),
+        );
+    }
+
+    fn countdown(&mut self, left: u64) {
+        let m = self.height / 2.;
+        self.panel(Rect(146., m - 39., 68., 73.), 20., GOLD);
+        self.label(
+            180.,
+            m - 7.,
+            35.,
+            46.,
+            &left.div_ceil(1000).to_string(),
+            INK,
+        );
+        self.rounded(Rect(159., m + 21., 42., 3.), 1.5, 0xd88831, 255);
+        self.rounded(
+            Rect(159., m + 21., 42. * left as f64 / 3000., 3.),
+            1.5,
+            INK,
+            255,
+        );
+    }
+
+    fn menu_card(&mut self, l: Layout, title: &str, bloody: bool) {
+        let unit = self.scale * l.menu_scale();
+        let bar @ Rect(x, y, width, _) = self.logical(l.menu_header());
+        self.panel(Rect(x, y, width, 279. * unit), 21., CREAM);
+        let color = if bloody { CHERRY } else { INK };
+        self.rounded(bar, 21., color, 255);
+        self.rect(x, y + 37. * unit, width, 28. * unit, color);
+        self.label(180., y + 32. * unit, 22., width - 66., title, CREAM);
+        if bloody {
+            self.bloody_trim(bar);
+        } else {
+            for x in [x + 15., x + width - 15.] {
+                self.circle(x, y + 33. * unit, 4.4, SHADOW, 255);
+                self.circle(x, y + 32. * unit, 3.4, GOLD, 255);
+            }
         }
     }
 }
