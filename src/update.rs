@@ -107,9 +107,9 @@ impl Updates {
                 card(version(u), notes, Some("UPDATE"), Some("NOT NOW"))
             }
             State::Permission(_) => card(
-                "One switch first".into(),
+                "Allow updates".into(),
                 "Android needs your permission before this game can update itself. \
-                 Turn on the switch in Settings, then come back.",
+                 Turn on \"Allow from this source\", then come back.",
                 Some("OPEN SETTINGS"),
                 Some("NOT NOW"),
             ),
@@ -117,7 +117,7 @@ impl Updates {
                 progress: Some((*done, update.size)),
                 ..card(
                     version(update),
-                    "The game closes to finish.",
+                    "Downloading. The game closes to finish. Open it again to play.",
                     None,
                     Some("CANCEL"),
                 )
@@ -138,7 +138,7 @@ impl Updates {
             State::Failed(_, reason) => card(
                 "Not updated".into(),
                 match reason {
-                    Reason::Network => "The download stopped. Check your connection.",
+                    Reason::Network => "The download stopped.\nCheck your connection.",
                     Reason::Storage => "There is not enough free space on this device.",
                     Reason::Damaged => "The download arrived damaged.",
                     Reason::Rejected => "The download is not a newer version of this game.",

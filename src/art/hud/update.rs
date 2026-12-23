@@ -6,6 +6,8 @@ const CAP: f64 = 10.2;
 const LEADING: f64 = 18.;
 /// Space above and below the text together, in lines.
 const MARGIN: f64 = 1.3;
+/// Space between list items, in lines.
+const GAP: f64 = 0.35;
 
 struct Line {
     text: String,
@@ -42,6 +44,18 @@ fn wrap(text: &str, width: f64) -> Vec<Line> {
         });
     }
     lines
+}
+
+/// Where each line sits below the first, in lines.
+fn offsets(lines: &[Line]) -> Vec<f64> {
+    let mut at = 0.;
+    let place = |(i, line): (usize, &Line)| {
+        if i > 0 {
+            at += if line.bullet { 1. + GAP } else { 1. };
+        }
+        at
+    };
+    lines.iter().enumerate().map(place).collect()
 }
 
 impl Canvas<'_> {
@@ -86,23 +100,26 @@ impl Canvas<'_> {
         let natural = floor - (header.1 + header.3);
         let ceiling = header.1 - (l.top + 12.) * self.scale;
         let mut lines = wrap(&card.text, width / unit);
-        let fits = ((natural + ceiling.max(0.)) / unit / LEADING - MARGIN).max(1.) as usize;
-        if lines.len() > fits {
-            lines.truncate(fits);
+        let fits = ((natural + ceiling.max(0.)) / unit / LEADING - MARGIN).max(1.);
+        let mut offsets = offsets(&lines);
+        let count = offsets.partition_point(|at| at + 1. <= fits);
+        if lines.len() > count {
+            lines.truncate(count);
+            offsets.truncate(count);
             if let Some(last) = lines.last_mut() {
                 last.text.push_str("...");
             }
         }
-        let tall = (lines.len() as f64 + MARGIN) * LEADING;
+        let last = offsets.last().copied().unwrap_or_default();
+        let tall = (last + 1. + MARGIN) * LEADING;
         let extra = (tall - natural / unit).max(0.);
         self.tall_card(l, &card.title, false, extra);
         let top = header.1 + header.3 - extra * unit;
         let below = if card.progress.is_some() { 38. } else { 0. };
-        let first =
-            (top + floor) * 0.5 + (below - (lines.len() as f64 - 1.) * LEADING) * 0.5 * unit;
+        let first = (top + floor) * 0.5 + (below - last * LEADING) * 0.5 * unit;
         let notes = lines.iter().any(|line| line.indent);
-        for (i, line) in lines.iter().enumerate() {
-            let y = first + i as f64 * LEADING * unit;
+        for (line, at) in lines.iter().zip(&offsets) {
+            let y = first + at * LEADING * unit;
             let length = (Self::measure(CAP, &line.text) * unit).min(width);
             let mut x = 180.;
             if notes {
@@ -117,12 +134,12 @@ impl Canvas<'_> {
         if let Some((done, size)) = card.progress {
             let share = (done as f64 / size.max(1) as f64).min(1.);
             // The text goes under the bar.
-            let y = first - 30. * unit;
+            let y = first - 32. * unit;
             let megabytes = |n: u64| n as f64 / 1e6;
             let text = format!("{:.1} of {:.1} MB", megabytes(done), megabytes(size));
             self.label(180., y - 16. * unit, 13. * unit, width, &text, INK);
-            let bar = Rect(180. - width * 0.5, y + 8. * unit, width, 10. * unit);
-            self.rounded(bar, 5. * unit, 0xd9cfb8, 255);
+            let bar = Rect(180. - width * 0.5, y + 4. * unit, width, 10. * unit);
+            self.rounded(bar, 5. * unit, INK, 255);
             let fill = Rect(bar.0, bar.1, (bar.2 * share).max(bar.3), bar.3);
             self.rounded(fill, 5. * unit, GOLD, 255);
         }
