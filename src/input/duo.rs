@@ -1,11 +1,17 @@
-//! Local one-life race. Each side has its own camera, input buffer and
-//! collision state. The lane generator and both clocks start together.
+//! Two local players with independent gestures and collision state.
+//! Both lane generators and clocks start together in either mode.
 use super::{Action, Action::*, Gesture, Layout, Phase, Touch};
-use crate::game::{Direction, Game, Mode};
+use crate::game::{Direction, Game, Mode, Role};
 use crate::sound::Cue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RaceStage {
+pub enum DuoMode {
+    Coop,
+    Race,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuoStage {
     Lobby,
     Countdown(u64),
     Running,
@@ -14,25 +20,33 @@ pub enum RaceStage {
     Finishing,
     Finished,
 }
-use RaceStage::*;
+use DuoStage::*;
 
-pub struct Race {
+pub struct Duo {
+    pub mode: DuoMode,
     pub players: [Game; 2],
-    pub stage: RaceStage,
+    pub stage: DuoStage,
     pub ready: [bool; 2],
     gestures: [Gesture; 2],
     accepting_pointers: bool,
 }
 
-impl Race {
-    pub(super) fn new(solo: &Game, seed: u64) -> Self {
+impl Duo {
+    pub(super) fn new(solo: &Game, seed: u64, mode: DuoMode) -> Self {
         let players = [0, 1].map(|side| {
             let mut player = Game::new(seed, solo.settings);
             player.bloody = solo.bloody;
-            player.racer = Some(side);
+            player.role = match mode {
+                DuoMode::Race => Role::Racer(side),
+                DuoMode::Coop => {
+                    player.x = [3., 5.][side];
+                    [Role::Fox, Role::Rabbit][side]
+                }
+            };
             player
         });
         Self {
+            mode,
             players,
             stage: Lobby,
             ready: [false; 2],
@@ -41,12 +55,28 @@ impl Race {
         }
     }
 
+    pub fn team_score(&self) -> i32 {
+        self.team_progress().score
+    }
+
+    /// Use the last player to reach the shared milestone for its level banner.
+    pub(crate) fn team_progress(&self) -> &Game {
+        let [fox, rabbit] = &self.players;
+        if fox.score < rabbit.score
+            || (fox.score == rabbit.score && fox.level_until >= rabbit.level_until)
+        {
+            fox
+        } else {
+            rabbit
+        }
+    }
+
     fn clear_input(&mut self) {
         self.gestures = Default::default();
         self.accepting_pointers = false;
     }
 
-    fn transition(&mut self, stage: RaceStage) {
+    fn transition(&mut self, stage: DuoStage) {
         self.clear_input();
         self.stage = stage;
     }
@@ -109,13 +139,14 @@ impl Race {
         // Evaluate both sides at the same simulation millisecond. Even in
         // a long frame, a player can't die after already winning the race.
         while self.stage == Running && ms > 0 {
-            for player in &mut self.players {
-                player.advance(1);
-            }
+            let coop = self.mode == DuoMode::Coop;
+            let [left, right] = &mut self.players;
+            left.advance_with(1, coop.then_some(right));
+            right.advance_with(1, coop.then_some(left));
             ms -= 1;
-            let [left, right] = &self.players;
             let out = |g: &Game| matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
-            if (out(left) && out(right))
+            if (coop && (out(left) || out(right)))
+                || (out(left) && out(right))
                 || (out(left) && right.score > left.score)
                 || (out(right) && left.score > right.score)
             {
@@ -141,7 +172,7 @@ impl Race {
     pub(super) fn back(&mut self, layout: Layout) -> Action {
         match self.stage {
             Lobby | Finished => return Solo,
-            Paused if layout.supports_race() => self.start_countdown(),
+            Paused if layout.supports_duo() => self.start_countdown(),
             Paused => self.transition(Confirm),
             Confirm => self.transition(Paused),
             _ => self.interrupt(),
@@ -149,10 +180,10 @@ impl Race {
         None
     }
 
-    fn target(&self, side: usize, l: Layout, x: f64, y: f64, split: bool) -> Action {
+    fn target(&self, side: usize, l: Layout, x: f64, y: f64, unfolded: bool) -> Action {
         let actions = match self.stage {
             Confirm => [None, Cancel, Solo],
-            _ if !split => [None, None, if self.stage == Paused { Leave } else { Solo }],
+            _ if !unfolded => [None, None, if self.stage == Paused { Leave } else { Solo }],
             Lobby => {
                 return if l.pause().contains(x, y) {
                     Solo
@@ -170,7 +201,8 @@ impl Race {
     }
 
     pub(super) fn touch(&mut self, layout: Layout, mut t: Touch) -> Action {
-        let split = layout.supports_race();
+        let unfolded = layout.supports_duo();
+        let split = unfolded && self.mode == DuoMode::Race;
         let mut board = layout;
         if split {
             board.w *= 0.5;
@@ -183,11 +215,11 @@ impl Race {
             Phase::Down | Phase::Additional => {
                 if t.phase == Phase::Down {
                     self.gestures = Default::default();
-                    self.accepting_pointers = split && matches!(self.stage, Running | Lobby);
+                    self.accepting_pointers = unfolded && matches!(self.stage, Running | Lobby);
                 } else if !self.accepting_pointers {
                     return None;
                 }
-                usize::from(split && t.x >= board.w)
+                usize::from(unfolded && t.x >= layout.w * 0.5)
             }
             _ => {
                 let Some(index) = self.gestures.iter().position(|g| g.owner == Some(t.id)) else {
@@ -196,8 +228,10 @@ impl Race {
                 index
             }
         };
-        t.x -= board.w * side as f64;
-        let target = self.target(side, board, t.x, t.y, split);
+        if split {
+            t.x -= board.w * side as f64;
+        }
+        let target = self.target(side, board, t.x, t.y, unfolded);
         match self.gestures[side].touch(t, target) {
             Ready if !self.ready[side] => {
                 self.players[side].cues.push(Cue::Click);
@@ -206,7 +240,15 @@ impl Race {
                     self.start_countdown();
                 }
             }
-            Move(dir) => self.players[side].command(dir),
+            Move(dir) => {
+                let [left, right] = &mut self.players;
+                let (player, partner) = if side == 0 {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                player.command_with(dir, (self.mode == DuoMode::Coop).then_some(partner));
+            }
             Pause => self.interrupt(),
             Resume => self.start_countdown(),
             Leave => self.transition(Confirm),

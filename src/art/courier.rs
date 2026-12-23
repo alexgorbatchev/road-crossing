@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     course::Kind,
-    game::{Cause, Direction, IMPACT_MS, Mode},
+    game::{Cause, Direction, IMPACT_MS, Mode, Role},
 };
 
 const FUR: Color = 0xff7526;
@@ -10,7 +10,7 @@ const RUST: Color = 0xc44729;
 const PAW: Color = 0x472136;
 const BLACK: Color = 0x1c152a;
 pub(super) fn uniform(g: &Game) -> (Color, Color, Color) {
-    if g.racer == Some(1) {
+    if matches!(g.role, Role::Racer(1) | Role::Rabbit) {
         (GOLD, 0x8b3461, 0xe48320)
     } else {
         (0x32e2d4, 0x147d98, 0x19b9c1)
@@ -109,16 +109,27 @@ impl Canvas<'_> {
             }
         }
     }
-    pub(super) fn fox(&mut self, g: &Game) {
+    pub(super) fn courier(&mut self, g: &Game, partner: Option<&Game>) {
         let (x, y) = (g.x, g.y);
+        // Share narrow stepping stones. Separate silhouettes as feet converge,
+        // leaving the actual contact points and collision tests untouched.
+        let offset = partner.map_or(0., |other| {
+            let amount = (1. - (x - other.x).abs()).max(0.) * (1. - (y - other.y).abs()).max(0.);
+            if g.role == Role::Fox {
+                -9.6 * amount
+            } else {
+                9.6 * amount
+            }
+        });
         let deck = |row: f64| match g.course.lane(row as i32).kind {
             Kind::Logs => 0.25,
             Kind::Stones => 0.21,
             _ => 0.,
         };
         // Project the feet continuously over supports of different heights.
-        let floor =
-            deck(y.floor()) + (deck(y.ceil()) - deck(y.floor())) * y.fract() + river::rider_lift(g);
+        let floor = deck(y.floor())
+            + (deck(y.ceil()) - deck(y.floor())) * y.fract()
+            + river::rider_lift(g, partner);
         let mut scale = 1. - 0.13 * g.squash();
         let mut height = g.height() + floor;
         if let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode {
@@ -140,6 +151,7 @@ impl Canvas<'_> {
             height = 0.;
         }
         let (u, v) = self.project(x, y, floor);
+        let u = u + offset;
         // The soft patch under the feet remains at the landing point.
         // The projected ears, pack and tail move independently of it.
         let patch = tiny_skia::Rect::from_xywh(u as f32 - 10., v as f32 - 5., 20., 11.).unwrap();
@@ -149,6 +161,7 @@ impl Canvas<'_> {
             (102. - 130. * g.height()) as u8,
         );
         let (mut u, v) = self.project(x, y, height);
+        u += offset;
         if g.bump_until > g.time {
             u += ((g.bump_until - g.time) as f64 / 14.).sin() * 2.
         }
@@ -169,7 +182,12 @@ impl Canvas<'_> {
     }
 
     pub(super) fn courier_model(&mut self, g: &Game, at: Point, scale: f64) -> Model {
-        let mut m = Model::for_canvas(self, at, Rect(-37., -53., 74., 77.), 4);
+        let bounds = if g.role == Role::Rabbit {
+            Rect(-37., -61., 74., 85.)
+        } else {
+            Rect(-37., -53., 74., 77.)
+        };
+        let mut m = Model::for_canvas(self, at, bounds, 4);
         m.compress(scale);
         m.cast(g.height());
         draw_courier(&mut m, g);
@@ -237,6 +255,12 @@ pub(super) fn draw_body(
     look: f64,
     trail: f64,
 ) {
+    let bunny = g.role == Role::Rabbit;
+    let (fur, belly, paw) = if bunny {
+        (rabbit::FUR, rabbit::SHADE, rabbit::PAW)
+    } else {
+        (FUR, RUST, PAW)
+    };
     let time = g.time;
     let (scarf, pack, trim) = uniform(g);
     let t = time as f64 * 0.001;
@@ -251,25 +275,34 @@ pub(super) fn draw_body(
         let leg = hips
             .at(side * 0.104, 0., 0.18)
             .tilt(side * lift * 0.83 - 0.52 * recoil);
-        m.solid(leg.at(0., 0., -0.045), (0.137, 0.15, 0.17), 0.025, RUST);
-        m.solid(leg.at(0., -0.042, -0.115), (0.158, 0.22, 0.132), 0.035, PAW);
+        m.solid(leg.at(0., 0., -0.045), (0.137, 0.15, 0.17), 0.025, belly);
+        m.solid(
+            leg.at(0., -0.042, -0.115),
+            (0.158, if bunny { 0.285 } else { 0.22 }, 0.132),
+            0.035,
+            paw,
+        );
         let arm = spine
             .at(side * 0.19, 0., 0.063)
             .tilt(-side * lift * 0.87 - 0.24)
             .roll(-side * (0.15 + 0.45 * lift + 0.81 * recoil));
-        m.solid(arm.at(0., 0., -0.057), (0.102, 0.14, 0.176), 0.025, FUR);
-        m.solid(arm.at(0., 0., -0.143), (0.109, 0.14, 0.088), 0.022, PAW);
+        m.solid(arm.at(0., 0., -0.057), (0.102, 0.14, 0.176), 0.025, fur);
+        m.solid(arm.at(0., 0., -0.143), (0.109, 0.14, 0.088), 0.022, paw);
     }
-    m.taper(spine, (0.36, 0.31, 0.32), (0.3, 0.28), 0.043, RUST);
+    m.taper(spine, (0.36, 0.31, 0.32), (0.3, 0.28), 0.043, belly);
     m.solid(spine.at(0., -0.146, 0.), (0.224, 0.054, 0.25), 0.02, CREAM);
 
-    // Three tapered sections share a pivot. The light tip moves independently.
-    let wag = (t * 4.4).sin();
-    let tail = hips
-        .at(0.048, 0.09, 0.18)
-        .yaw(-0.86 + 0.3 * wag + trail - 0.48 * recoil)
-        .tilt(-1.42 + lift * 0.35 - 0.33 * recoil);
-    draw_tail(m, tail, wag);
+    if bunny {
+        rabbit::tail(m, hips.at(0., 0.19, 0.155).tilt(-1.51 + 0.24 * lift));
+    } else {
+        // Three tapered sections share a pivot. The light tip moves independently.
+        let wag = (t * 4.4).sin();
+        let tail = hips
+            .at(0.048, 0.09, 0.18)
+            .yaw(-0.86 + 0.3 * wag + trail - 0.48 * recoil)
+            .tilt(-1.42 + lift * 0.35 - 0.33 * recoil);
+        draw_tail(m, tail, wag);
+    }
 
     m.solid(
         spine.at(0., 0.181, 0.008),
@@ -311,7 +344,7 @@ pub(super) fn draw_body(
         .at(0., -0.035, 0.232)
         .yaw(look)
         .tilt(-0.24 + 0.19 * lift);
-    draw_head(m, head, time, lift, recoil, false);
+    draw_head(m, head, g, lift, recoil, false);
 }
 
 pub(super) fn draw_tail(m: &mut Model, tail: Pose, wag: f64) {
@@ -342,11 +375,16 @@ pub(super) fn draw_tail(m: &mut Model, tail: Pose, wag: f64) {
 pub(super) fn draw_head(
     m: &mut Model,
     head: Pose,
-    time: u64,
+    g: &Game,
     lift: f64,
     recoil: f64,
     severed: bool,
 ) {
+    if g.role == Role::Rabbit {
+        rabbit::head(m, head, g, lift, recoil, severed);
+        return;
+    }
+    let time = g.time;
     m.taper(head, (0.614, 0.479, 0.376), (0.557, 0.445), 0.069, FUR);
     m.solid(
         head.at(0., -0.054, -0.113),

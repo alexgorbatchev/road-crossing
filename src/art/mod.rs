@@ -1,12 +1,14 @@
-//! The view is 360 design units wide. Only the projection uses design units.
+//! Controls occupy a 360-unit grid. The shared camera fits both players
+//! by showing a wider stretch of the course at the same viewing angle.
 //! Paths, lettering and model samples all resolve in physical device pixels.
 mod bank;
 mod blood;
-mod fox;
+mod courier;
 mod ground;
 mod hud;
 mod model;
 mod pool;
+mod rabbit;
 mod river;
 mod stamp;
 mod typeface;
@@ -15,7 +17,7 @@ mod world;
 
 use crate::{
     game::Game,
-    input::{Layout, Race, Rect, Session},
+    input::{Duo, DuoMode, Layout, Rect, Session},
 };
 use model::{Model, Pose};
 use stamp::Figure;
@@ -42,7 +44,7 @@ const LOOK_AHEAD: f64 = 2.5;
 enum Asset {
     Plant(u8, Color, bool),
     Stone(u8),
-    WaterLanding,
+    WaterLanding(usize),
     Log {
         length: u64,
         grain: u32,
@@ -70,6 +72,7 @@ enum Asset {
 #[derive(Default)]
 pub struct Renderer {
     width: u32,
+    world_ratio: f64,
     figures: HashMap<Asset, Figure>,
     ground: Option<pool::GroundCache>,
     header: Option<(hud::Header, hud::SparseLayer)>,
@@ -88,6 +91,7 @@ struct Canvas<'a> {
     scale: f64,
     height: f64,
     camera: f64,
+    look_ahead: f64,
     time: u64,
 }
 fn shade(c: Color, f: f64) -> Color {
@@ -141,18 +145,25 @@ impl Renderer {
     /// Each board has a separate cache and renders at its actual pixel width.
     pub fn board(&mut self, session: &Session, side: usize, w: u32, h: u32) -> &[u8] {
         let mut layout = session.layout;
-        let Some(race) = &session.race else {
+        let Some(duo) = &session.duo else {
             return self.frame(&session.game, layout, w, h);
         };
-        if layout.supports_race() {
+        if session.split_screen() {
             layout.w *= 0.5;
         }
+        // The survivor stops at contact. Keep the world on that same clock
+        // so a moving log cannot slide out from underneath their feet.
+        let side = if duo.mode == DuoMode::Coop {
+            usize::from(duo.players[1].time < duo.players[0].time)
+        } else {
+            side
+        };
         self.frame_with_hud(
-            &race.players[side],
+            &duo.players[side],
             layout,
             w,
             h,
-            Some((race, side, session.layout.supports_race())),
+            Some((duo, side, session.layout.supports_duo())),
         )
     }
 
@@ -162,13 +173,13 @@ impl Renderer {
         layout: Layout,
         w: u32,
         h: u32,
-        race: Option<(&Race, usize, bool)>,
+        duo: Option<(&Duo, usize, bool)>,
     ) -> &[u8] {
         let recycled = self
             .frame
             .take()
             .filter(|f| f.width() == w && f.height() == h);
-        let target = self.render_into_pixmap(g, layout, w, h, recycled, race);
+        let target = self.render_into_pixmap(g, layout, w, h, recycled, duo);
         self.frame.insert(target).data()
     }
 
@@ -191,20 +202,36 @@ impl Renderer {
         w: u32,
         h: u32,
         recycled: Option<Pixmap>,
-        race: Option<(&Race, usize, bool)>,
+        duo: Option<(&Duo, usize, bool)>,
     ) -> Pixmap {
         let reused_surface = recycled.is_some();
         let surface =
             recycled.unwrap_or_else(|| Pixmap::new(w, h).expect("non-empty Android surface"));
-        if self.width != w {
+        let partner =
+            duo.and_then(|(d, i, _)| (d.mode == DuoMode::Coop).then_some(&d.players[1 - i]));
+        let hud_ratio = w as f64 / 360.;
+        let (ratio, camera, still) = if let Some(other) = partner {
+            // Half a hop of camera travel per player. At the extremes of
+            // a six-row crossing keep both the ears and the feet in frame.
+            let center = |y: f64| {
+                let t = y.fract();
+                y.floor() + t * t * (3. - 2. * t)
+            };
+            let camera = (center(g.y) + center(other.y)) * 0.5 - 1.;
+            let ratio = (w as f64 / 412.).min(h as f64 / 440.);
+            (ratio, camera, g.y.fract() == 0. && other.y.fract() == 0.)
+        } else {
+            let camera = g.camera();
+            (hud_ratio, camera, camera == g.course.focus() as f64)
+        };
+        if self.width != w || self.world_ratio != ratio {
             self.figures.clear();
             self.header = None;
+            self.ground = None;
             self.width = w;
+            self.world_ratio = ratio;
         }
-        let ratio = w as f64 / 360.;
-        let camera = g.camera();
-        let still = camera == g.course.focus() as f64;
-        let key = (g.seed, g.course.focus(), w, h);
+        let key = (g.seed, camera.to_bits(), w, h);
         let num_bands = pool::band_count(h);
         let has_cached_ground = self
             .ground
@@ -212,7 +239,7 @@ impl Renderer {
             .is_some_and(|cache| still && cache.key == key && cache.bands.len() == num_bands);
 
         let mut list = std::mem::take(&mut self.draw_list);
-        list.reset(w, h, ratio);
+        list.reset(w, h);
 
         let height_units = h as f64 / ratio;
 
@@ -221,9 +248,11 @@ impl Renderer {
             surface,
             record: Some(list),
             ratio,
-            scale: 360. / layout.w.max(1.),
+            scale: w as f64 / ratio / layout.w.max(1.),
             height: height_units,
             camera,
+            // Start the pair on opposite sides of the centre fold.
+            look_ahead: if partner.is_some() { 1. } else { LOOK_AHEAD },
             time: g.time,
         };
 
@@ -233,9 +262,12 @@ impl Renderer {
         if let Some(rec) = &mut c.record {
             rec.terrain_end = rec.cmds.len();
         }
-        c.world(g, layout);
-        if let Some((race, side, split)) = race {
-            c.race_hud(race, side, layout, split);
+        c.world(g, layout, partner);
+        c.ratio = hud_ratio;
+        c.height = h as f64 / hud_ratio;
+        c.scale = 360. / layout.w.max(1.);
+        if let Some((duo, side, unfolded)) = duo {
+            c.duo_hud(duo, side, layout, unfolded);
         } else {
             c.hud(g, layout);
         }
@@ -247,7 +279,7 @@ impl Renderer {
         // Log lengths are continuous, so keep only the currently visible logs.
         let recent = g.time.saturating_sub(crate::course::PERIOD)..=g.time;
         c.renderer.figures.retain(|id, figure| {
-            if matches!(id, Asset::Log { .. } | Asset::WaterLanding) {
+            if matches!(id, Asset::Log { .. } | Asset::WaterLanding(_)) {
                 figure.last_seen.take().is_some()
             } else {
                 figure.last_seen.is_some_and(|t| recent.contains(&t))
@@ -312,14 +344,17 @@ impl Renderer {
         }
         .draw(ground_op);
 
-        for fox in list.foxes.drain(..) {
-            fox.recycle_into(&mut renderer.scratch);
+        for courier in list.couriers.drain(..) {
+            courier.recycle_into(&mut renderer.scratch);
         }
         renderer.draw_list = list;
         target
     }
 }
 impl Canvas<'_> {
+    fn width(&self) -> f64 {
+        self.target_width() as f64 / self.ratio
+    }
     fn target_width(&self) -> u32 {
         self.record
             .as_ref()
@@ -339,7 +374,7 @@ impl Canvas<'_> {
     }
     fn fill(&mut self, path: &Path, color: Color, alpha: u8) {
         if let Some(list) = &mut self.record {
-            list.push_fill_path(path.clone(), color, alpha);
+            list.push_fill_path(path.clone(), color, alpha, self.ratio);
             return;
         }
         let s = self.ratio as f32;
@@ -353,7 +388,7 @@ impl Canvas<'_> {
     }
     fn fill_owned(&mut self, path: Path, color: Color, alpha: u8) {
         if let Some(list) = &mut self.record {
-            list.push_fill_path(path, color, alpha);
+            list.push_fill_path(path, color, alpha, self.ratio);
             return;
         }
         let s = self.ratio as f32;
@@ -404,20 +439,20 @@ impl Canvas<'_> {
     // vector can depend on distance or landmarks slip as the camera eases.
     fn project(&self, x: f64, row: f64, z: f64) -> Point {
         let d = row - self.camera;
-        let dx = (x - 4.) * SPAN + SLANT * (d - LOOK_AHEAD);
+        let dx = (x - 4.) * SPAN + SLANT * (d - self.look_ahead);
         (
-            180. + dx,
+            self.width() * 0.5 + dx,
             self.height * 0.665 + SLOPE * dx - PITCH * d - RISE * z,
         )
     }
     fn center_column(&self, row: f64) -> f64 {
-        4. - SLANT * (row - self.camera - LOOK_AHEAD) / SPAN
+        4. - SLANT * (row - self.camera - self.look_ahead) / SPAN
     }
     // Keep origins locked to the world grid as the visible part of an
     // oblique row changes. Two extra tiles cover shadows and overhangs.
     fn columns(&self, row: f64, spacing: f64) -> std::ops::RangeInclusive<i32> {
         let center = self.center_column(row);
-        let radius = 180. / SPAN + 2.;
+        let radius = self.width() * 0.5 / SPAN + 2.;
         ((center - radius) / spacing).ceil() as i32..=((center + radius) / spacing).floor() as i32
     }
     fn stripe(&mut self, row: f64, z: f64, depth: f64, color: Color) {
@@ -425,7 +460,7 @@ impl Canvas<'_> {
             self.center_column(row),
             row,
             z,
-            360. / SPAN + 2.,
+            self.width() / SPAN + 2.,
             depth,
             color,
         )

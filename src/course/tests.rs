@@ -445,6 +445,34 @@ fn unreachable_exit_or_isolated_start_invalidates_a_group() {
 
 // Exercise both endpoints and the midpoint of certified windows with the
 // actual game, including recovery, support drift and moving collisions.
+fn crossing(approach: &Lane, exit: &Lane, group: &[Lane], x: i32, start: u64) -> (u64, i32) {
+    (0..9)
+        .filter_map(|col| {
+            if (x.min(col)..=x.max(col)).any(|i| approach.blocked(i)) || exit.blocked(col) {
+                return None;
+            }
+            let ready = start + x.abs_diff(col) as u64 * STEP;
+            let t =
+                (ready..=ready + PERIOD).find(|t| t % 25 == 0 && window(group, col as f64, *t))?;
+            Some((t, col))
+        })
+        .min()
+        .expect("route from this bank")
+}
+
+impl Course {
+    pub(crate) fn next_crossing(&self, start: u64, x: i32, row: i32, step: i32) -> (u64, i32, i32) {
+        let group: Vec<_> = (1..)
+            .map(|i| self.lane(row + step * i))
+            .take_while(|l| l.kind != Bank)
+            .cloned()
+            .collect();
+        let goal = row + step * (1 + group.len() as i32);
+        let (time, col) = crossing(self.lane(row), self.lane(goal), &group, x, start);
+        (time, col, goal)
+    }
+}
+
 #[test]
 fn generated_routes_play_through_the_cap_and_back_to_the_start() {
     for (seed, offset) in [(10, 0), (15, 150), (91, 300), (70, 0), (67, 300)] {
@@ -479,20 +507,7 @@ fn generated_routes_play_through_the_cap_and_back_to_the_start() {
                     assert!(group.len() <= [0, 2, 2, 3, 3, 4, 4][g.level().min(6) as usize]);
                 }
                 assert!(valid_group(&group, approach, exit));
-                let (t, dest) = (0..9)
-                    .filter_map(|col| {
-                        if (x.min(col)..=x.max(col)).any(|i| approach.blocked(i))
-                            || exit.blocked(col)
-                        {
-                            return None;
-                        }
-                        let ready = start + x.abs_diff(col) as u64 * STEP;
-                        let t = (ready..=ready + PERIOD)
-                            .find(|t| t % 25 == 0 && window(&group, col as f64, *t))?;
-                        Some((t, col))
-                    })
-                    .min()
-                    .expect("route from this bank");
+                let (t, dest) = crossing(approach, exit, &group, x, start);
                 for _ in 0..x.abs_diff(dest) {
                     g.command(if dest < x { Left } else { Right });
                     g.advance(STEP);

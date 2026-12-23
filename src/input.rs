@@ -1,8 +1,8 @@
 //! Touch ownership and layout share logical Android dp coordinates.
 use crate::course::Random;
 use crate::game::{Direction, Game, Mode};
-mod race;
-pub use race::{Race, RaceStage};
+mod duo;
+pub use duo::{Duo, DuoMode, DuoStage};
 
 #[derive(Default, Clone, Copy)]
 pub struct Layout {
@@ -43,21 +43,21 @@ pub struct Session {
     pub game: Game,
     pub layout: Layout,
     pub active: bool,
-    pub race: Option<Box<Race>>,
+    pub duo: Option<Box<Duo>>,
     gesture: Gesture,
-    race_seeds: Random,
+    duo_seeds: Random,
 }
 impl Session {
     pub fn new(game: Game) -> Self {
         Self {
-            race_seeds: Random(game.seed ^ 0x95d9_6f36_75c4_2b17),
+            duo_seeds: Random(game.seed ^ 0x95d9_6f36_75c4_2b17),
             game,
             layout: Layout {
                 top: 36.,
                 ..Default::default()
             },
             active: true,
-            race: Option::None,
+            duo: Option::None,
             gesture: Gesture::default(),
         }
     }
@@ -69,8 +69,10 @@ impl Session {
         self.layout.w = w;
         self.layout.h = h;
         self.gesture.clear();
-        if let Some(race) = &mut self.race {
-            race.interrupt();
+        if let Some(duo) = &mut self.duo {
+            duo.interrupt();
+        } else if self.game.mode == Mode::Choose && !self.layout.supports_duo() {
+            self.game.mode = Mode::Play;
         } else if self.game.started {
             self.game.pause();
         }
@@ -80,9 +82,9 @@ impl Session {
         if !self.active {
             return;
         }
-        if let Some(race) = &mut self.race {
-            if self.layout.supports_race() {
-                race.advance(ms);
+        if let Some(duo) = &mut self.duo {
+            if self.layout.supports_duo() {
+                duo.advance(ms);
             }
             return;
         }
@@ -93,39 +95,43 @@ impl Session {
         }
     }
     pub fn can_leave(&self) -> bool {
-        self.race.is_none()
+        self.duo.is_none()
             && (matches!(self.game.mode, Mode::Result(_))
                 || (!self.game.started && self.game.mode == Mode::Play))
     }
     pub fn animate(&self) -> bool {
         self.active
-            && match &self.race {
-                Some(race) => self.layout.supports_race() && race.animate(),
+            && match &self.duo {
+                Some(duo) => self.layout.supports_duo() && duo.animate(),
                 Option::None => matches!(
                     self.game.mode,
                     Mode::Play | Mode::Impact(..) | Mode::Countdown(_)
                 ),
             }
     }
-    fn new_race(&mut self) {
+    pub fn split_screen(&self) -> bool {
+        self.layout.supports_duo() && self.duo.as_ref().is_some_and(|d| d.mode == DuoMode::Race)
+    }
+    fn new_duo(&mut self, mode: DuoMode) {
         self.gesture.clear();
+        self.game.mode = Mode::Play;
         // Rematches and re-entering from solo both get a new course,
         // without advancing the solo course generator.
-        let seed = self.race_seeds.next_u32() as u64 | (self.race_seeds.next_u32() as u64) << 32;
-        self.race = Some(Box::new(Race::new(&self.game, seed)));
+        let seed = self.duo_seeds.next_u32() as u64 | (self.duo_seeds.next_u32() as u64) << 32;
+        self.duo = Some(Box::new(Duo::new(&self.game, seed, mode)));
     }
     pub fn handle(&mut self, event: Event) {
-        match (&mut self.race, event) {
+        match (&mut self.duo, event) {
             (_, Event::Insets(top, bottom)) => {
                 self.layout.top = top;
                 self.layout.bottom = bottom;
             }
-            (race, Event::Focus(focused)) => {
+            (duo, Event::Focus(focused)) => {
                 self.gesture.clear();
                 self.active = focused;
-                if let Some(race) = race {
+                if let Some(duo) = duo {
                     if !focused {
-                        race.interrupt();
+                        duo.interrupt();
                     }
                 } else if !focused {
                     self.game.cues.clear();
@@ -133,19 +139,20 @@ impl Session {
                 }
             }
             (_, Event::Touch(_)) if !self.active => {}
-            (Some(race), event) => {
+            (Some(duo), event) => {
                 let action = match event {
-                    Event::Touch(t) => race.touch(self.layout, t),
-                    _ => race.back(self.layout),
+                    Event::Touch(t) => duo.touch(self.layout, t),
+                    _ => duo.back(self.layout),
                 };
                 if action == Solo {
-                    self.race = Option::None;
+                    self.duo = Option::None;
                     self.gesture.clear();
                 } else if action == Retry {
-                    self.new_race();
+                    let mode = duo.mode;
+                    self.new_duo(mode);
                 } else if action == Sound {
                     self.game.settings.muted = !self.game.settings.muted;
-                    for player in &mut race.players {
+                    for player in &mut duo.players {
                         player.settings.muted = self.game.settings.muted;
                     }
                 }
@@ -153,6 +160,7 @@ impl Session {
             (Option::None, Event::Back) => {
                 self.gesture.clear();
                 match self.game.mode {
+                    Mode::Choose => self.game.mode = Mode::Play,
                     Mode::Pause => self.game.resume(),
                     Mode::Confirm => self.game.mode = Mode::Pause,
                     _ => self.game.pause(),
@@ -174,7 +182,9 @@ impl Session {
                     Restart if g.started && g.mode != Mode::Confirm => g.mode = Mode::Confirm,
                     Cancel => g.mode = Mode::Pause,
                     Retry | Restart => g.retry(),
-                    TwoPlayers => self.new_race(),
+                    TwoPlayers => g.mode = Mode::Choose,
+                    Start(mode) => self.new_duo(mode),
+                    Solo => g.mode = Mode::Play,
                     _ => {}
                 }
             }
@@ -185,6 +195,7 @@ impl Session {
 pub enum Action {
     Move(Direction),
     TwoPlayers,
+    Start(DuoMode),
     Ready,
     Solo,
     Leave,
@@ -236,8 +247,11 @@ impl Layout {
             49. * scale,
         )
     }
-    pub fn supports_race(self) -> bool {
-        self.w.min(self.h) >= 600. && self.w.min(self.h) * 4. >= self.w.max(self.h) * 3.
+    pub fn supports_duo(self) -> bool {
+        // GPUI rounds each dp dimension to f32. Allow their combined rounding
+        // error at exactly 4:3, well below a single physical pixel.
+        let short = self.w.min(self.h) * (1. + f64::from(f32::EPSILON));
+        short >= 600. && short * 4. >= self.w.max(self.h) * 3.
     }
     pub fn two_players(self) -> Rect {
         let u = self.w / 360.;
@@ -255,12 +269,15 @@ impl Layout {
             Mode::Play => {
                 if self.pause().contains(x, y) {
                     Pause
-                } else if !game.started && self.supports_race() && self.two_players().contains(x, y)
+                } else if !game.started && self.supports_duo() && self.two_players().contains(x, y)
                 {
                     TwoPlayers
                 } else {
                     Move(Direction::Up)
                 }
+            }
+            Mode::Choose => {
+                self.menu_action([Start(DuoMode::Coop), Start(DuoMode::Race), Solo], x, y)
             }
             Mode::Pause if self.menu_header().contains(x, y) => PauseHeader,
             Mode::Pause | Mode::Confirm | Mode::Result(_) => {

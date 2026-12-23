@@ -19,15 +19,41 @@ fn lift(kind: Kind, age: u64) -> f64 {
     -depth * (TAU * t).sin() * (1. - t)
 }
 
-pub(super) fn rider_lift(g: &Game) -> f64 {
-    let Some(hit) = g.water_landing() else {
+type Landings = [Option<WaterLanding>; 2];
+
+fn displacement(hits: Landings, row: i32, lane: &Lane, b: Body, now: u64) -> Option<(usize, f64)> {
+    // A landing travels with its particular log. When both players ride it,
+    // the most recent contact drives one shared displacement.
+    hits.into_iter()
+        .enumerate()
+        .filter_map(|(i, hit)| {
+            let hit = hit.filter(|h| h.row == row)?;
+            let age = now.checked_sub(hit.time)?;
+            let x = hit.x + lane.speed * age as f64 / 1000.;
+            supported(x, b).then_some((i, age))
+        })
+        .min_by_key(|&(_, age)| age)
+        .map(|(i, age)| (i, lift(lane.kind, age)))
+}
+
+pub(super) fn rider_lift(g: &Game, partner: Option<&Game>) -> f64 {
+    let hits = [g.water_landing(), partner.and_then(Game::water_landing)];
+    if hits.iter().all(Option::is_none) {
         return 0.;
-    };
+    }
     // Once airborne, blend away the height at takeoff. The springing
     // support can no longer push the rider around mid-hop.
-    let flight = g.takeoff().map_or(0, |(_, ms)| ms);
-    let start = g.time - flight - hit.time;
-    lift(g.course.lane(hit.row).kind, start) * (1. - flight as f64 / HOP as f64).powi(2)
+    let (x, row, start) = g.footing();
+    let lane = g.course.lane(row);
+    let mut offset = 0.;
+    lane.visit(start, x, x, |b| {
+        if supported(x, b)
+            && let Some((_, dy)) = displacement(hits, row, lane, b, start)
+        {
+            offset = dy;
+        }
+    });
+    offset * (1. - (g.time - start) as f64 / HOP as f64).powi(2)
 }
 
 const NEAR_RIM: f64 = 0.088;
@@ -65,13 +91,16 @@ impl Canvas<'_> {
         let hash = lane.decor ^ (row as u32).wrapping_mul(2654435761);
         // Wrap outside either edge. Leave the half-thickness of the
         // streak plus a small gap for the filtered edge of each bank.
-        let left = self.center_column(y) - 10.;
-        for j in 0..28u32 {
+        let span = (self.width() / SPAN + 4.).ceil().max(20.);
+        let left = self.center_column(y) - span * 0.5;
+        for j in 0..(1.4 * span) as u32 {
             let n = world::scatter(hash, j);
-            let x =
-                ((n % 200) as f64 * 0.1 + g.time as f64 * 0.001 * (lane.speed + 0.1) - 6. - left)
-                    .rem_euclid(20.)
-                    + left;
+            let x = ((n % (span * 10.) as u32) as f64 * 0.1
+                + g.time as f64 * 0.001 * (lane.speed + 0.1)
+                - 6.
+                - left)
+                .rem_euclid(span)
+                + left;
             let fraction = (n.rotate_left(10) % 90) as f64 / 90.;
             let v = y - near + 0.05 + fraction * (near + far - 0.1);
             self.tile(
@@ -96,11 +125,15 @@ impl Canvas<'_> {
         }
     }
 
-    pub(super) fn raft(&mut self, b: Body, row: i32, lane: &Lane, hit: Option<WaterLanding>) {
+    pub(super) fn raft(&mut self, b: Body, row: i32, lane: &Lane, hits: Landings) {
         let y = row as f64;
         let at = self.project(b.x, y, 0.);
         let half = b.len * 0.5 * SPAN + 9.;
-        if at.0 + half < -19. || at.0 - half > 379. || at.1 < -21. || at.1 > self.height + 38. {
+        if at.0 + half < -19.
+            || at.0 - half > self.width() + 19.
+            || at.1 < -21.
+            || at.1 > self.height + 38.
+        {
             return;
         }
         let (asset, bounds) = if lane.kind == Kind::Stones {
@@ -116,24 +149,14 @@ impl Canvas<'_> {
             };
             (asset, Rect(-half, -40., half * 2., 74.))
         };
-        let offset = hit.filter(|h| h.row == row).map_or(0., |h| {
-            let age = self.time - h.time;
-            // Track the contact with the current even after the fox jumps.
-            // Several visible logs can share the same paint and length.
-            if supported(h.x + lane.speed * age as f64 / 1000., b) {
-                lift(lane.kind, age)
-            } else {
-                0.
-            }
-        });
-        // Use the resting figure's filter and shadow throughout the bounce.
-        // Only one support can be displaced, so one transient slot suffices
-        // regardless of the number of frames or identical logs in view.
+        let (slot, offset) = displacement(hits, row, lane, b, self.time).unwrap_or_default();
+        // Each player can displace a different support in the same frame.
         let key = if offset == 0. {
             asset
         } else {
-            self.renderer.figures.remove(&Asset::WaterLanding);
-            Asset::WaterLanding
+            let key = Asset::WaterLanding(slot);
+            self.renderer.figures.remove(&key);
+            key
         };
         self.figure(at, key, bounds, |m| match asset {
             Asset::Stone(moss) => stone(m, moss, offset),

@@ -106,12 +106,13 @@ pub(super) struct Scratch {
     blur_rows: Vec<u16>,
     col_sums: Vec<u32>,
     fig_pixels: Vec<u32>,
+    pub traffic: stamp::TrafficMask,
     shadow_alphas: Vec<u8>,
 }
 
 /// Recorded articulated courier (lazy shadow blur + projected faces) for
 /// band-parallel execution without blocking the main thread on shadow blur.
-pub(super) struct FoxSnapshot {
+pub(super) struct CourierSnapshot {
     pub x_min: i32,
     pub x_max: i32,
     pub y_min: i32,
@@ -121,7 +122,7 @@ pub(super) struct FoxSnapshot {
     shadow: std::sync::OnceLock<Option<ShadowRaster>>,
 }
 
-impl FoxSnapshot {
+impl CourierSnapshot {
     fn shadow(&self, scratch: &mut Scratch) -> Option<&ShadowRaster> {
         let job = self.shadow_job.as_ref()?;
         self.shadow.get_or_init(|| job.rasterize(scratch)).as_ref()
@@ -149,11 +150,13 @@ impl FoxSnapshot {
         width: usize,
         y_offset: usize,
         scratch: &mut Scratch,
+        through_traffic: bool,
     ) {
-        if let Some(shadow) = self.shadow(scratch) {
+        if !through_traffic && let Some(shadow) = self.shadow(scratch) {
             shadow.draw_band(pixels, width, y_offset);
         }
-        self.model.resolve(pixels, width, y_offset, scratch);
+        self.model
+            .resolve(pixels, width, y_offset, scratch, through_traffic);
     }
 }
 
@@ -209,7 +212,7 @@ impl Model {
         let mut data = vec![0u32; (self.stride / self.ss) * (self.rows / self.ss)];
         let mut scratch = Scratch::default();
         self.offset = (0, 0);
-        self.resolve(&mut data, self.stride / self.ss, 0, &mut scratch);
+        self.resolve(&mut data, self.stride / self.ss, 0, &mut scratch, false);
         (
             (scratch.colors.capacity() + scratch.depth.capacity()) * 4
                 + self.faces.capacity() * size_of::<Face>()
@@ -419,7 +422,7 @@ impl Model {
                 y_max = y_max.max(self.offset.1 + f.y_end.div_ceil(self.ss) as i32);
             }
             if x_min < x_max && y_min < y_max {
-                list.push_fox(FoxSnapshot {
+                list.push_courier(CourierSnapshot {
                     x_min,
                     x_max,
                     y_min,
@@ -439,18 +442,25 @@ impl Model {
         if let Some(job) = shadow_job {
             job.draw(pixels, width, &mut c.renderer.scratch);
         }
-        self.resolve(pixels, width, 0, &mut c.renderer.scratch);
+        self.resolve(pixels, width, 0, &mut c.renderer.scratch, false);
         c.renderer.scratch.faces = self.faces;
         c.renderer.scratch.edges = self.edges;
     }
 }
 
 impl Model {
-    fn resolve(&self, pixels: &mut [u32], width: usize, y_offset: usize, scratch: &mut Scratch) {
+    fn resolve(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        y_offset: usize,
+        scratch: &mut Scratch,
+        through_traffic: bool,
+    ) {
         match self.ss {
-            3 => self.resolve_samples::<3>(pixels, width, y_offset, scratch),
-            4 => self.resolve_samples::<4>(pixels, width, y_offset, scratch),
-            1 => self.resolve_samples::<1>(pixels, width, y_offset, scratch),
+            3 => self.resolve_samples::<3>(pixels, width, y_offset, scratch, through_traffic),
+            4 => self.resolve_samples::<4>(pixels, width, y_offset, scratch, through_traffic),
+            1 => self.resolve_samples::<1>(pixels, width, y_offset, scratch, through_traffic),
             _ => unreachable!("unsupported supersampling grid"),
         }
     }
@@ -461,6 +471,7 @@ impl Model {
         width: usize,
         y_offset: usize,
         scratch: &mut Scratch,
+        through_traffic: bool,
     ) {
         let &Self {
             offset,
@@ -587,7 +598,25 @@ impl Model {
                             continue;
                         }
                         let index = (row_offset + x) * 4;
-                        if missing == 0 {
+                        if through_traffic {
+                            // Tint only the part inside the vehicle silhouette.
+                            // The navy cutaway separates white fur from white roofs.
+                            let alpha = scratch.traffic.alpha(x, y - y_offset);
+                            if alpha == 0 {
+                                continue;
+                            }
+                            let covered = count - missing;
+                            let total = 4 * count * 255;
+                            for (k, (sum, ink)) in
+                                [(r0, 87), (r1, 46), (r2, 23)].into_iter().enumerate()
+                            {
+                                let bg = pixels[index + k] as u32;
+                                let tint = sum + (bg + 2 * ink) * covered;
+                                let keep = total - 4 * covered * alpha;
+                                pixels[index + k] =
+                                    ((alpha * tint + keep * bg + total / 2) / total) as u8;
+                            }
+                        } else if missing == 0 {
                             pixels[index] = ((r0 + half_count) / count) as u8;
                             pixels[index + 1] = ((r1 + half_count) / count) as u8;
                             pixels[index + 2] = ((r2 + half_count) / count) as u8;
@@ -663,7 +692,7 @@ impl Canvas<'_> {
                     );
                 }
             }
-            model.resolve(&mut fig_pixels, iw, 0, &mut self.renderer.scratch);
+            model.resolve(&mut fig_pixels, iw, 0, &mut self.renderer.scratch, false);
             let fig = Figure::from_pixels(&fig_pixels, iw, ih);
             self.renderer.scratch.fig_pixels = fig_pixels;
             self.renderer.scratch.faces = model.faces;

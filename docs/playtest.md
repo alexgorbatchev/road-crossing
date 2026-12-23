@@ -93,11 +93,14 @@ On an isolated emulator, pause a run and change the simulated display cutout in 
 
 ### Two players on a foldable
 
-1. Set a solo best and retry. Check the cover screen for the normal solo controls. Unfold before the first hop and tap **2 Players**. Both halves should show the same course. Check the mint and gold labels, the divider and clearance around the system controls.
-2. Tap once on the left, then again on the left. The right side should still be waiting. Ready the other side, watch the three-second countdown and try an early swipe. Both scores should start at zero.
-3. Tap and swipe simultaneously with two fingers. Cross the divider in opposite directions and lift the first finger while the other is still moving. Each fox should follow its original finger once. Go forward on one side and backward on the other. Compare hazard positions on a row visible to both players.
-4. Pause from either side, rotate, switch apps and fold during a hop in separate trials. Confirm the scores on the cover, reopen and resume. Nothing should move until the new countdown ends. Cancel an exit, then confirm it. Check the solo record and saved sound setting after relaunch.
-5. Lose while ahead. Match the displayed target with the surviving fox and check both verdicts. Repeat with a tie and a rematch. Listen for centered countdown tones, separate left and right hops and warnings that remain audible when the other fox is hit. Run the device performance check with both players moving.
+1. Set a solo best and retry. Check the cover screen for the normal solo controls. Unfold before the first hop and tap **2 Players**. Check all three choices, return to Solo and reopen the menu.
+   At 390 dpi, verify that 1920 × 2560 and 2560 × 1920 both allow play. Add one pixel to the longer side and check that play stays suspended until the window fits again.
+2. Choose **Co-op**. Tap twice on the left. Only the fox should be ready. Ready the rabbit on the right and try swiping early. Check the three-second countdown, the zero score and clearance around the ears, labels and system controls.
+3. Hop the fox ahead. The score should stay at zero until the rabbit lands. Swipe two fingers across the middle in opposite directions. Lift one while the other keeps moving. Each character should follow its original finger once. Swap places, retreat and check that returning to the same row earns nothing.
+4. Let one player wait. Move the other to the limit and check the partner prompt on grass. Watch a van pass in front of a player. The hidden part of the character should show through the van while the shadow stays on the ground. Catch up, cross a road, share a log and land on separate stones. Make sure both players can move off hazards and that only occupied supports bounce. Lose during the other player’s hop. Check that the survivor holds still through the impact and **Try Again** resets both players.
+5. Choose **Race**. Check the mint and gold labels, the divider and matching hazard positions. Move the two foxes independently, pause from both sides and lose while ahead. Match the displayed target with the surviving fox and check both verdicts. Repeat with a tie and a rematch.
+6. In each mode, rotate, switch apps and fold during a hop in separate trials. Check the cover score, reopen and resume. Nothing should move until the new countdown ends. Cancel an exit, then confirm it. Verify the solo record and saved sound setting after relaunch.
+7. Listen for centered countdown tones, separate left and right hops, a higher rabbit hop and audible warnings during overlapping sounds. Repeat muted. Run the device performance check with both players moving.
 
 ### Optional bloody mode
 

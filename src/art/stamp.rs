@@ -19,6 +19,34 @@ const RUN_BILINEAR: u16 = 2 << 14;
 const RUN_KIND_MASK: u16 = 3 << 14;
 const RUN_START_MASK: u16 = (1 << 14) - 1;
 
+// Reuse the actual subpixel vehicle stamps to mask a hidden courier.
+// This buffer covers only the courier's columns in the current band.
+#[derive(Default)]
+pub(super) struct TrafficMask {
+    pixels: Vec<u32>,
+    left: usize,
+    width: usize,
+}
+
+impl TrafficMask {
+    pub fn clear(&mut self, left: u16, right: u16, height: usize) {
+        self.left = left as usize;
+        self.width = (right - left) as usize;
+        self.pixels.clear();
+        self.pixels.resize(self.width * height, 0);
+    }
+
+    pub fn add(&mut self, image: &Figure, mut prep: PreparedStamp, y: usize, height: usize) {
+        prep.x0 -= self.left as i32;
+        prep.x1 -= self.left as i32;
+        draw_band(&mut self.pixels, self.width, y, height, image, &prep);
+    }
+
+    pub fn alpha(&self, x: usize, y: usize) -> u32 {
+        self.pixels[y * self.width + (x - self.left)] >> 24
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Run {
     /// Top 2 bits: kind (RUN_SOLID / RUN_ALPHA / RUN_BILINEAR).

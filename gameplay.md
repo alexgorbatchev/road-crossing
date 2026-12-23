@@ -1,6 +1,6 @@
 # Road Crossing gameplay
 
-Guide a fox courier across a changing course in solo play or a local race on one Android device. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. The [build and playtest guide](docs/playtest.md) explains how to check the chosen controls, hitboxes, level progression and sounds.
+Cross a changing course alone, as a team or in a race on one Android device. The [motion and timing report](docs/measurements.md) and [frame data](docs/frame-measurements.csv) document observations separately. The [build and playtest guide](docs/playtest.md) explains how to check the chosen controls, hitboxes, level progression and sounds.
 
 ## The objective
 
@@ -34,19 +34,35 @@ Directions follow the grid. Up means toward the far bank even though the lanes s
 
 Offer **2 Players** on the starting bank before the first move when the shorter side of the window is at least 600 dp and the longer side is at most 4/3 of it. This gives each player at least 300 dp across and room to see approaching traffic. Use the available window size so the option also works on similar foldables and tablets.
 
-Player 1 takes the mint left board. Player 2 takes the gold right board. Each player taps their half to get ready. Freeze the course for a shared three-second countdown and ignore early moves. Use the same course and starting time on both sides, with independent cameras, gestures, buffers and collision checks. Each side follows the first finger that touches it until that finger lifts, even if it crosses the divider.
+Let players choose **Co-op**, **Race** or **Solo**. Each player taps their half to get ready. Freeze the course for a shared three-second countdown and ignore early moves. Each half tracks its first finger until it lifts, even if it travels across the middle. Keep movement buffers and collisions independent.
 
-Each fox gets one life. The highest safe landing wins. If the leader goes out, show the trailing player the score needed to win. Finish as soon as the survivor leads or both players are out. Let any impact animation finish before showing the verdict. Equal final scores are a draw. **Rematch** returns both players to the ready screen on a new course. **Solo** restores the original starting bank. Race scores never update the saved solo best.
+### Co-op
 
-Either pause button, Android Back, a change of window size or loss of focus pauses a live race. Unfold to see both boards again and tap **Resume** for a fresh countdown. **Exit to Solo** asks before abandoning a live race. The sound setting applies to both sides and survives relaunch. Center the countdown and start tones. Pan movement, impacts and warnings toward the corresponding player while keeping a quieter signal on the other speaker.
+The left half controls the fox, starting in column 3. The right half controls the rabbit in column 5. Both see the same world and can swap places, share a stone or ride the same moving log. Ease the shared camera through half a row per forward hop per player. Keep both characters visible on the widest supported screen. Show a translucent silhouette when a passing van or train hides a player on the row behind it.
+
+Award one team point for each row both players have reached safely at least once. For example, a fox at a best of 8 and a rabbit at a best of 6 have a team score of 6. Show the team level when the second player reaches a multiple of 15. Neither player loses points by retreating.
+
+Before a player leaves grass, check that both players could reach the banks at either end of their crossings without getting more than six rows apart. If moving farther apart would break that limit, give a bump and show **Wait for Fox** or **Wait for Rabbit** for one second. Always let a player in traffic or on water move to safety.
+
+One shared life ends on the first fatal contact. Freeze the other player in place, let the impact finish and show the team score. **Try Again** returns both players to the ready screen on a fresh course.
+
+### Race
+
+Player 1 takes the mint left board. Player 2 takes the gold right board. Use the same course and starting time with independent cameras. Each fox gets one life. The highest safe landing wins. If the leader goes out, show the trailing player the score needed to win. Finish as soon as the survivor leads or both players are out. Let any impact animation finish before showing the verdict. Equal final scores are a draw. **Rematch** returns both players to the ready screen on a new course.
+
+### Shared controls and sound
+
+Pause, Android Back, a change of window size or loss of focus pauses a live game for both players. Unfold and tap **Resume** for a fresh countdown. **Exit to Solo** asks before abandoning a live game. **Solo** restores the original starting bank. Neither two-player mode changes the saved solo best.
+
+The sound setting applies to both players and survives relaunch. Center the countdown and start tones. Pan movement, impacts and warnings toward the corresponding player while keeping a quieter signal on the other speaker. Pitch the rabbit’s hop a fifth above the fox’s so both are distinct even on a single speaker.
 
 ## Space and movement
 
-The playable strip is nine tiles wide. Column centers run from 0 to 8. The outside edges are at −0.5 and 8.5. Row 0 is the starting bank, with the character centered in column 4. Higher row numbers are farther forward. One tile is the unit for all world distances.
+The playable strip is nine tiles wide. Column centers run from 0 to 8. The outside edges are at −0.5 and 8.5. Row 0 is the starting bank. In Solo and Race the fox starts in column 4. Higher row numbers are farther forward. One tile is the unit for all world distances.
 
 A hop follows a low arc, rising half a tile at its midpoint. Its ground position moves linearly. The arc communicates the move and gives no protection from vehicles. A shadow marks the ground position. Trees, rocks, the side edges and the rear limit block moves before takeoff. A blocked move gives a short bump and leaves the character in place. It never spends a point or starts the run.
 
-After a safe landing, ease the camera toward the new row over 350 ms. A single step back leaves the view in place. Keep scrolling on longer retreats with the fox one row below the camera target. Start each adjustment from the current view, even during a previous adjustment. Keep the target roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. Allow retreat all the way to row 0. Scenery outside the strip is decorative.
+In Solo and Race, ease the camera toward a new safe landing over 350 ms. A single step back leaves the view in place. Keep scrolling on longer retreats with the fox one row below the camera target. Start each adjustment from the current view, even during a previous adjustment. Keep the target roughly one third of the way up from the bottom, with at least seven rows visible ahead. Show the full playable width. Allow retreat all the way to row 0. Scenery outside the strip is decorative.
 
 ## Reading each lane
 

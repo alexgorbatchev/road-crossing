@@ -230,7 +230,7 @@ impl Render for Root {
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 view.update(cx, |root, _| {
-                    let split = root.session.race.is_some() && root.session.layout.supports_race();
+                    let split = root.session.split_screen();
                     let width = if split { w / 2 } else { w };
                     let left = root.renderer.board(&root.session, 0, width, h);
                     if split {

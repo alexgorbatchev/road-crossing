@@ -25,7 +25,10 @@ impl Canvas<'_> {
             let h = if rail || truck { 59. } else { 42. };
             // The sun projects a roof up to 21 units beyond the body on
             // the right. Keep its penumbra until it exits the left edge.
-            if at.0 + half < -24. || at.0 - half > 360. || at.1 + 30. < 0. || at.1 - h > self.height
+            if at.0 + half < -24.
+                || at.0 - half > self.width()
+                || at.1 + 30. < 0.
+                || at.1 - h > self.height
             {
                 continue;
             }

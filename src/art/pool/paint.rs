@@ -77,17 +77,20 @@ fn paint_color(color: Color, alpha: u8) -> Paint<'static> {
     paint
 }
 
-pub(super) fn execute_vector_cmd(target: &mut Pixmap, cmd: &DrawCmd, ratio: f64) {
-    let s = ratio as f32;
+pub(super) fn execute_vector_cmd(target: &mut Pixmap, cmd: &DrawCmd) {
     match cmd {
         DrawCmd::FillPath {
-            path, color, alpha, ..
+            path,
+            color,
+            alpha,
+            scale,
+            ..
         } => {
             target.fill_path(
                 path,
                 &paint_color(*color, *alpha),
                 FillRule::Winding,
-                Transform::from_scale(s, s),
+                Transform::from_scale(*scale, *scale),
                 None,
             );
         }
@@ -102,14 +105,18 @@ pub(super) fn execute_vector_cmd(target: &mut Pixmap, cmd: &DrawCmd, ratio: f64)
             );
         }
         DrawCmd::StrokeLine {
-            path, width, color, ..
+            path,
+            width,
+            color,
+            scale,
+            ..
         } => {
             let stroke = round_stroke(*width);
             target.stroke_path(
                 path,
                 &paint_color(*color, 255),
                 &stroke,
-                Transform::from_scale(s, s),
+                Transform::from_scale(*scale, *scale),
                 None,
             );
         }
@@ -205,6 +212,7 @@ pub(super) fn execute_band_batch(
             }
             DrawCmd::FillPath {
                 path,
+                scale,
                 color,
                 alpha,
                 bbox,
@@ -213,10 +221,11 @@ pub(super) fn execute_band_batch(
                 if bbox.y1 <= band_y0 || bbox.y0 >= band_y1 {
                     continue;
                 }
-                let s = list.ratio as f32;
                 let bytes: &mut [u8] = bytemuck::cast_slice_mut(band_pixels);
                 if let Some(mut pm) = PixmapMut::from_bytes(bytes, width as u32, band_height as u32)
-                    && let Some(scaled) = path.clone().transform(Transform::from_scale(s, s))
+                    && let Some(scaled) = path
+                        .clone()
+                        .transform(Transform::from_scale(*scale, *scale))
                 {
                     let mono = split_extrema(scaled);
                     pm.fill_path(
@@ -255,11 +264,37 @@ pub(super) fn execute_band_batch(
                     );
                 }
             }
-            DrawCmd::Fox { index, bbox } => {
+            DrawCmd::Courier {
+                index,
+                bbox,
+                traffic,
+            } => {
                 if bbox.y1 <= band_y0 || bbox.y0 >= band_y1 {
                     continue;
                 }
-                list.foxes[*index as usize].draw_band(band_pixels, width, y_offset, scratch);
+                if !traffic.is_empty() {
+                    let mask = &mut scratch.traffic;
+                    mask.clear(bbox.x0, bbox.x1, band_height);
+                    for cmd in &list.cmds[traffic.clone()] {
+                        if let DrawCmd::Stamp {
+                            asset,
+                            prep,
+                            bbox: vehicle,
+                        } = cmd
+                            && vehicle.overlaps(*bbox)
+                            && let Some(fig) = figures.get(asset)
+                        {
+                            mask.add(fig, *prep, y_offset, band_height);
+                        }
+                    }
+                }
+                list.couriers[*index as usize].draw_band(
+                    band_pixels,
+                    width,
+                    y_offset,
+                    scratch,
+                    !traffic.is_empty(),
+                );
             }
             _ => {}
         }

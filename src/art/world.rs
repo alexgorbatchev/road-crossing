@@ -98,7 +98,10 @@ impl Canvas<'_> {
         // A sleeper and a train axle share the same world-space axes.
         for i in self.columns(row, 0.5) {
             let at = self.project(i as f64 * 0.5, row, 0.);
-            if !(-16.0..376.0).contains(&at.0) || at.1 < -18. || at.1 > self.height + 18. {
+            if !(-16.0..self.width() + 16.).contains(&at.0)
+                || at.1 < -18.
+                || at.1 > self.height + 18.
+            {
                 continue;
             }
             self.figure(at, Asset::Sleeper, Rect(-14., -17., 28., 34.), |m| {
@@ -121,7 +124,7 @@ impl Canvas<'_> {
             self.stripe(y + 0.025, TIMBER_HEIGHT, 0.074, steel);
         }
     }
-    pub(super) fn world(&mut self, g: &Game, layout: Layout) {
+    pub(super) fn world(&mut self, g: &Game, layout: Layout, partner: Option<&Game>) {
         let (first, last) = self.visible_rows(g);
         for row in first.max(0)..=last {
             let lane = g.course.lane(row);
@@ -135,20 +138,28 @@ impl Canvas<'_> {
         // Sort the rider with the supporting lane. A nearer van can mask
         // the paws, but the shadow must never land on its roof.
         let pause = layout.pause();
-        let header = pause.1 * self.scale + (pause.3 * self.scale).max(41.) + 6.;
+        let header =
+            pause.1 * self.scale + (pause.3 * self.scale).max(41. * self.width() / 360.) + 6.;
         let mut signals = Vec::new();
-        let landing = g.water_landing();
-        let impact = matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
-        let splash = match g.mode {
+        let landings = [g.water_landing(), partner.and_then(Game::water_landing)];
+        let mut riders = [Some((g, partner)), partner.map(|p| (p, Some(g)))];
+        if partner.is_some_and(|p| p.y > g.y) {
+            riders.swap(0, 1);
+        }
+        let riders = riders.into_iter().flatten();
+        let impact = |p: &Game| matches!(p.mode, Mode::Impact(..) | Mode::Result(_));
+        let splash = |p: &Game| match p.mode {
             Mode::Impact(cause @ (Cause::Water | Cause::Drift), _) => Some(cause),
             _ => None,
         };
-        let rider_row = g.y.round() as i32;
-        if g.bloody
-            && let Mode::Impact(cause, _) | Mode::Result(cause) = g.mode
-        {
-            self.spill(g, cause);
+        for (p, _) in riders.clone() {
+            if p.bloody
+                && let Mode::Impact(cause, _) | Mode::Result(cause) = p.mode
+            {
+                self.spill(p, cause);
+            }
         }
+        let mut far_riders = 0..0;
         for row in (first..=last).rev() {
             let y = row as f64;
             let lane = g.course.lane(row.max(0));
@@ -172,13 +183,14 @@ impl Canvas<'_> {
             }
             // Spray can rise in front of the far bank. The floating
             // supports and everything nearer must occlude the splash.
-            if row == rider_row
-                && let Some(cause) = splash
-            {
-                if g.bloody {
-                    self.bloody_splash(g, cause);
-                } else {
-                    self.fox(g);
+            let here = riders.clone().filter(|(p, _)| row == p.y.round() as i32);
+            for (p, _) in here.clone() {
+                if let Some(cause) = splash(p) {
+                    if p.bloody {
+                        self.bloody_splash(p, cause);
+                    } else {
+                        self.courier(p, None);
+                    }
                 }
             }
             lane.visit(
@@ -187,30 +199,43 @@ impl Canvas<'_> {
                 *columns.end() as f64,
                 |b| match lane.kind {
                     Kind::Road | Kind::Track => self.vehicle(b, y, lane.speed),
-                    Kind::Logs | Kind::Stones => self.raft(b, row, lane, landing),
+                    Kind::Logs | Kind::Stones => self.raft(b, row, lane, landings),
                     _ => {}
                 },
             );
+            if partner.is_some()
+                && matches!(lane.kind, Kind::Road | Kind::Track)
+                && let Some(list) = &mut self.record
+            {
+                list.reveal_behind_traffic(far_riders);
+            }
             if lane.kind == Kind::Track {
                 let bank = g.course.lane(row - 1).kind == Kind::Bank;
                 let head = self.post(y, lane.speed, bank);
                 signals.push((head, y, lane.clock(g.time), lane.speed));
             }
-            if !impact && row == rider_row {
-                self.fox(g);
+            let start = self.record.as_ref().map_or(0, |list| list.cmds.len());
+            for (p, other) in here {
+                if !impact(p) {
+                    self.courier(p, other);
+                }
             }
+            far_riders = start..self.record.as_ref().map_or(0, |list| list.cmds.len());
         }
-        if impact && (splash.is_none() || g.bloody) {
-            self.fox(g);
+        for (p, _) in riders.clone() {
+            if impact(p) && (splash(p).is_none() || p.bloody) {
+                self.courier(p, None);
+            }
         }
         // A vehicle in the foreground can hide the foot of a post, but
         // the elevated warning must stay readable above its roof.
         let status = layout.top * self.scale;
         // The level banner ends at x=235. This strip stays clear of it,
         // the score and the pause target throughout a camera move.
-        let gap_x = (235. + pause.0 * self.scale) * 0.5;
+        let gap_x = (235. * self.width() / 360. + pause.0 * self.scale) * 0.5;
         for (head, row, phase, speed) in signals {
-            let track = self.height * 0.665 + (gap_x - 180.) * SLOPE - PITCH * (row - self.camera);
+            let track = self.height * 0.665 + (gap_x - self.width() * 0.5) * SLOPE
+                - PITCH * (row - self.camera);
             // At the horizon an extrapolated end of the track can be far
             // offscreen. Wait until the sign fits below the status bar and
             // its centre still lies over the sleepers in the visible gap.
@@ -220,9 +245,11 @@ impl Canvas<'_> {
             let repeat = (gap_x, track.max(status + 17.));
             self.signal(head, phase, speed, header, repeat);
         }
-        if g.edge != 0 {
-            let (x, y) = self.project(g.x, g.y, g.height());
-            self.direction_sign(x, y - 58., g.edge as f64, INK, GOLD)
+        for (p, _) in riders {
+            if p.edge != 0 {
+                let (x, y) = self.project(p.x, p.y, p.height());
+                self.direction_sign(x, y - 58., p.edge as f64, INK, GOLD)
+            }
         }
     }
     fn post(&mut self, row: f64, speed: f64, bank: bool) -> Point {
@@ -288,7 +315,7 @@ impl Canvas<'_> {
         };
         self.lens((cx, cy), lamp, on && bright);
         let top = header + 13.;
-        if on && (cy < top || !(13.0..=347.).contains(&u)) {
+        if on && (cy < top || !(13.0..=self.width() - 13.).contains(&u)) {
             self.track_sign(repeat, lamp, bright, speed);
             return;
         }
@@ -335,7 +362,7 @@ impl Canvas<'_> {
         self.circle(cx - 1.5, cy - 1.8, 1.79, CREAM, 180);
     }
     fn direction_sign(&mut self, x: f64, y: f64, direction: f64, board: Color, ink: Color) {
-        let x = x.clamp(18., 342.);
+        let x = x.clamp(18., self.width() - 18.);
         let d = direction.signum();
         self.rounded(Rect(x - 15., y - 8., 30., 21.), 7., INK, 220);
         self.rounded(Rect(x - 15., y - 10., 30., 21.), 7., board, 255);

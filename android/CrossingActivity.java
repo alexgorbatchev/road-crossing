@@ -18,7 +18,7 @@ public final class CrossingActivity extends GpuiInputActivity {
 
     // The activity's own size can already be letterboxed and excludes
     // system bars. Use the full display to lift the portrait restriction
-    // on unfold. Rust checks the actual window before offering a race.
+    // on unfold. Rust checks the actual window before offering two-player modes.
     private void updateOrientation(Configuration config) {
         int width = config.screenWidthDp;
         int height = config.screenHeightDp;

@@ -1,4 +1,4 @@
-mod race;
+mod duo;
 use super::*;
 use crate::{
     course::{Kind, PERIOD, TRAIN_SPEED, WARNING},
@@ -19,6 +19,7 @@ fn board(renderer: &mut Renderer) -> Canvas<'_> {
         scale: 1.,
         height: 640.,
         camera: 0.,
+        look_ahead: LOOK_AHEAD,
         time: 0,
         record: None,
     }
@@ -91,7 +92,7 @@ fn scrolling_preserves_the_painted_course_including_the_verges() {
         c.height = 780.;
         c.ratio = 2.;
         c.terrain(&g);
-        c.world(&g, PHONE);
+        c.world(&g, PHONE, None);
         c.surface
     };
     // Hold the clock fixed. This fraction of the ease moves the whole
@@ -333,7 +334,7 @@ fn a_side_bump_changes_the_fox_pose_until_recovery() {
                 assert!(moved > 50, "{dir:?} at {ms} ms: {moved} pixels");
             }
             let mut c = board(&mut renderer);
-            c.fox(&bumped);
+            c.courier(&bumped, None);
             let above_head = (c.project(bumped.x, bumped.y, bumped.height()).1 - 37.) as usize;
             let rays = pixel_count(&c.surface.data()[..above_head * 360 * 4], GOLD);
             assert_eq!(rays > 0, ms == 130, "{dir:?} at {ms} ms");
@@ -355,7 +356,7 @@ fn courier_changes_silhouette_with_facing_hop_and_landing() {
     ] {
         g.facing = dir;
         let mut c = board(&mut renderer);
-        c.fox(&g);
+        c.courier(&g, None);
         let shape: Vec<_> = c
             .surface
             .data()
@@ -373,7 +374,7 @@ fn courier_changes_silhouette_with_facing_hop_and_landing() {
     for dt in [0, 100, 100, 67] {
         g.advance(dt);
         let mut c = board(&mut renderer);
-        c.fox(&g);
+        c.courier(&g, None);
         let top = c
             .surface
             .data()
@@ -709,7 +710,7 @@ fn turning_into_a_hop_preserves_the_takeoff_pose() {
     let mut renderer = Renderer::default();
     let mut pose = |g: &Game| {
         let mut c = board(&mut renderer);
-        c.fox(g);
+        c.courier(g, None);
         c.surface.take()
     };
     for direction in [
@@ -916,29 +917,29 @@ fn water_landing_freezes_on_pause_and_releases_on_a_buffered_jump() {
     g.course.place_stones(2);
     g.command(Direction::Up);
     g.advance(HOP + 50);
-    let dip = river::rider_lift(&g);
+    let dip = river::rider_lift(&g, None);
     assert!(dip < 0.);
     g.pause();
     g.advance(900);
     g.resume();
     g.advance(3000);
-    assert_eq!(river::rider_lift(&g), dip);
+    assert_eq!(river::rider_lift(&g, None), dip);
 
     g.command(Direction::Up);
     g.advance(STEP - HOP - 50);
-    let leaving = river::rider_lift(&g);
+    let leaving = river::rider_lift(&g, None);
     assert!(leaving < 0.);
     assert_eq!(g.takeoff().unwrap().1, 0);
     assert!((g.x - 4.0536).abs() < 1e-10);
     g.advance(HOP / 2);
     // The log has now sprung back up. The fox follows its own arc.
     assert_eq!(g.height(), 0.5);
-    assert!(river::rider_lift(&g) > leaving && river::rider_lift(&g) < 0.);
+    assert!(river::rider_lift(&g, None) > leaving && river::rider_lift(&g, None) < 0.);
     g.advance(HOP / 2);
     assert_eq!((g.x, g.y, g.score), (4., 2., 2));
-    assert_eq!(river::rider_lift(&g), 0.);
+    assert_eq!(river::rider_lift(&g, None), 0.);
     g.advance(40);
-    assert!(river::rider_lift(&g) < 0.);
+    assert!(river::rider_lift(&g, None) < 0.);
     g.retry();
     assert!(g.water_landing().is_none());
 }
@@ -978,7 +979,7 @@ fn water_landing_moves_rider_and_one_deck_together() {
                 c.ratio = 3.;
                 c.surface = Pixmap::new(1080, 1920).unwrap();
                 c.time = g.time;
-                c.world(g, PHONE);
+                c.world(g, PHONE, None);
                 c.surface
             };
             let a = draw(&rider);
@@ -1205,6 +1206,7 @@ fn packing_keeps_four_tap_filtering_at_sparse_edges_and_clipped_rows() {
     }
     let image = Figure::new(layer.clone());
     assert!(image.storage_bytes() < layer.data().len() / 5);
+    let mut mask = stamp::TrafficMask::default();
     // Use the unpacked, row-major bytes as an independent scalar oracle.
     for offset in [
         (0., 0.),
@@ -1214,7 +1216,19 @@ fn packing_keeps_four_tap_filtering_at_sparse_edges_and_clipped_rows() {
         (38.1, 73.31),
     ] {
         let mut screen = Pixmap::new(69, 131).unwrap();
-        stamp::draw(&mut screen, &image, &stamp::prepare(&image, offset));
+        let prep = stamp::prepare(&image, offset);
+        stamp::draw(&mut screen, &image, &prep);
+        // Moving from one band to the next must clear the previous van.
+        for top in [0, 55, 71] {
+            mask.clear(13, 48, 60);
+            mask.add(&image, prep, top, 60);
+            for y in 0..60 {
+                for x in 13..48 {
+                    let alpha = screen.data()[((top + y) * 69 + x) * 4 + 3];
+                    assert_eq!(mask.alpha(x, y), u32::from(alpha));
+                }
+            }
+        }
         for (i, actual) in screen.data().iter().enumerate() {
             let x = (i / 4 % 69) as f64 - offset.0;
             let y = (i / 4 / 69) as f64 - offset.1;
@@ -1328,10 +1342,11 @@ fn recorded_band_render_matches_direct_canvas_bit_for_bit() {
             scale: 360. / layout.w,
             height: 640.,
             camera: g.camera(),
+            look_ahead: LOOK_AHEAD,
             time: g.time,
         };
         c.terrain(&g);
-        c.world(&g, layout);
+        c.world(&g, layout, None);
         c.hud(&g, layout);
         let dir = c.surface.take();
 

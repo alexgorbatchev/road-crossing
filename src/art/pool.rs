@@ -7,7 +7,7 @@ use super::{
     Asset, Color, Point,
     ground::{self, PreparedPolygon},
     hud::SparseLayer,
-    model::{FoxSnapshot, Scratch},
+    model::{CourierSnapshot, Scratch},
     stamp::{Figure, PreparedStamp},
 };
 use paint::{execute_band_batch, execute_vector_cmd, round_stroke};
@@ -36,6 +36,7 @@ pub(super) struct PolygonData {
     pts: [Point; 8],
     len: u8,
     poly: PreparedPolygon,
+    ratio: f64,
 }
 
 pub(super) enum DrawCmd {
@@ -52,6 +53,7 @@ pub(super) enum DrawCmd {
     },
     FillPath {
         path: Path,
+        scale: f32,
         color: Color,
         alpha: u8,
         bbox: BBox,
@@ -66,6 +68,7 @@ pub(super) enum DrawCmd {
     },
     StrokeLine {
         path: Path,
+        scale: f32,
         width: f32,
         color: Color,
         bbox: BBox,
@@ -87,9 +90,10 @@ pub(super) enum DrawCmd {
     Header {
         bbox: BBox,
     },
-    Fox {
+    Courier {
         index: u16,
         bbox: BBox,
+        traffic: Range<usize>,
     },
 }
 
@@ -105,18 +109,18 @@ impl DrawCmd {
             | Self::GlyphPath { bbox, .. }
             | Self::Dim { bbox, .. }
             | Self::Header { bbox }
-            | Self::Fox { bbox, .. } => bbox,
+            | Self::Courier { bbox, .. } => bbox,
         }
     }
 
     #[inline]
-    fn overlaps_bbox(&self, db: BBox, polygons: &[PolygonData], ratio: f64) -> bool {
+    fn overlaps_bbox(&self, db: BBox, polygons: &[PolygonData]) -> bool {
         if !self.bbox().overlaps(db) {
             return false;
         }
         if let Self::Polygon { index, .. } = *self {
             let p = &polygons[index as usize];
-            return polygon_overlaps_bbox(&p.pts[..p.len as usize], ratio, db);
+            return polygon_overlaps_bbox(&p.pts[..p.len as usize], p.ratio, db);
         }
         true
     }
@@ -150,7 +154,7 @@ impl DrawCmd {
 pub(super) struct DrawList {
     pub cmds: Vec<DrawCmd>,
     pub polygons: Vec<PolygonData>,
-    pub foxes: Vec<FoxSnapshot>,
+    pub couriers: Vec<CourierSnapshot>,
     /// Reusable batch scratch buffers so scheduling allocates zero memory.
     band_batch: Vec<usize>,
     deferred: Vec<(usize, BBox)>,
@@ -158,20 +162,18 @@ pub(super) struct DrawList {
     pub terrain_end: usize,
     pub width: u32,
     pub height: u32,
-    pub ratio: f64,
 }
 
 impl DrawList {
-    pub fn reset(&mut self, width: u32, height: u32, ratio: f64) {
+    pub fn reset(&mut self, width: u32, height: u32) {
         self.cmds.clear();
         self.polygons.clear();
-        self.foxes.clear();
+        self.couriers.clear();
         self.band_batch.clear();
         self.deferred.clear();
         self.terrain_end = 0;
         self.width = width;
         self.height = height;
-        self.ratio = ratio;
     }
 
     #[inline]
@@ -221,6 +223,7 @@ impl DrawList {
             pts,
             len: points.len() as u8,
             poly,
+            ratio,
         });
         let bbox = BBox {
             x0: poly.x0,
@@ -258,9 +261,9 @@ impl DrawList {
         top >= by0 as f32 && bottom <= by1 as f32
     }
 
-    pub fn push_fill_path(&mut self, path: Path, color: Color, alpha: u8) {
+    pub fn push_fill_path(&mut self, path: Path, color: Color, alpha: u8, ratio: f64) {
         let b = path.bounds();
-        let s = self.ratio as f32;
+        let s = ratio as f32;
         let top = b.top() * s;
         let bottom = b.bottom() * s;
         if let Some(bbox) =
@@ -274,6 +277,7 @@ impl DrawList {
                     .any(|v| matches!(v, PathSegment::CubicTo(..)));
             self.cmds.push(DrawCmd::FillPath {
                 path,
+                scale: s,
                 color,
                 alpha,
                 bbox,
@@ -300,9 +304,9 @@ impl DrawList {
         }
     }
 
-    pub fn push_stroke_line(&mut self, path: Path, width: f32, color: Color) {
+    pub fn push_stroke_line(&mut self, path: Path, width: f32, color: Color, ratio: f64) {
         let b = path.bounds();
-        let s = self.ratio as f32;
+        let s = ratio as f32;
         let pad = width * s * 0.5 + 3.;
         let top = b.top() * s - pad;
         let bottom = b.bottom() * s + pad;
@@ -313,10 +317,11 @@ impl DrawList {
                 && self.inside_single_fixed_band(top, bottom)
                 && let Some(outline) = path.stroke(&round_stroke(width), s)
             {
-                self.push_fill_path(outline, color, 255);
+                self.push_fill_path(outline, color, 255, ratio);
             } else {
                 self.cmds.push(DrawCmd::StrokeLine {
                     path,
+                    scale: s,
                     width,
                     color,
                     bbox,
@@ -381,11 +386,41 @@ impl DrawList {
         }
     }
 
-    pub fn push_fox(&mut self, fox: FoxSnapshot) {
-        if let Some(bbox) = self.clamp_bbox_i32(fox.x_min, fox.y_min, fox.x_max, fox.y_max) {
-            let index = self.foxes.len() as u16;
-            self.foxes.push(fox);
-            self.cmds.push(DrawCmd::Fox { index, bbox });
+    pub fn push_courier(&mut self, courier: CourierSnapshot) {
+        if let Some(bbox) =
+            self.clamp_bbox_i32(courier.x_min, courier.y_min, courier.x_max, courier.y_max)
+        {
+            let index = self.couriers.len() as u16;
+            self.couriers.push(courier);
+            self.cmds.push(DrawCmd::Courier {
+                index,
+                bbox,
+                traffic: 0..0,
+            });
+        }
+    }
+
+    // Only tall vehicles in the next row can obscure a waiting partner.
+    // Replay the exact pose without the ground shadow or landing effects.
+    pub fn reveal_behind_traffic(&mut self, riders: Range<usize>) {
+        let traffic = riders.end..self.cmds.len();
+        for i in riders {
+            if let DrawCmd::Courier { index, bbox, .. } = self.cmds[i]
+                && self.cmds[traffic.clone()].iter().any(|cmd| match cmd {
+                    DrawCmd::Stamp {
+                        asset: Asset::Car { van: true, .. } | Asset::Train { .. },
+                        bbox: vehicle,
+                        ..
+                    } => vehicle.overlaps(bbox),
+                    _ => false,
+                })
+            {
+                self.cmds.push(DrawCmd::Courier {
+                    index,
+                    bbox,
+                    traffic: traffic.clone(),
+                });
+            }
         }
     }
 }
@@ -459,12 +494,12 @@ impl BandRle {
 }
 
 pub(super) struct GroundCache {
-    pub key: (u64, i32, u32, u32),
+    pub key: (u64, u64, u32, u32),
     pub bands: Vec<BandRle>,
 }
 
 impl GroundCache {
-    pub fn new(key: (u64, i32, u32, u32), num_bands: usize) -> Self {
+    pub fn new(key: (u64, u64, u32, u32), num_bands: usize) -> Self {
         let mut bands = Vec::with_capacity(num_bands);
         for _ in 0..num_bands {
             bands.push(BandRle::default());
@@ -540,7 +575,7 @@ fn batch_worth_parallel(
     let mut work = 0usize;
     for &idx in batch {
         work += match list.cmds[idx] {
-            DrawCmd::Stamp { .. } | DrawCmd::Fox { .. } => 4,
+            DrawCmd::Stamp { .. } | DrawCmd::Courier { .. } => 4,
             DrawCmd::Polygon { .. } => 1,
             DrawCmd::Dim { .. } | DrawCmd::Header { .. } => 1,
             _ => 0,
@@ -637,8 +672,8 @@ impl Frame<'_> {
                         LOCAL.with_borrow_mut(work);
                     });
                 }
-                for fox in &list.foxes {
-                    fox.ensure_shadow(scratch);
+                for courier in &list.couriers {
+                    courier.ensure_shadow(scratch);
                 }
                 work(scratch);
             });
@@ -669,7 +704,7 @@ impl Frame<'_> {
             } else {
                 let overlaps_pending = deferred
                     .iter()
-                    .any(|&(_, db)| cmd.overlaps_bbox(db, &self.list.polygons, self.list.ratio));
+                    .any(|&(_, db)| cmd.overlaps_bbox(db, &self.list.polygons));
                 if overlaps_pending {
                     if !batch.is_empty() || init != BandInit::None {
                         self.dispatch(&batch, init, false);
@@ -677,7 +712,7 @@ impl Frame<'_> {
                         batch.clear();
                     }
                     for &(v_idx, _) in &deferred {
-                        execute_vector_cmd(self.target, &self.list.cmds[v_idx], self.list.ratio);
+                        execute_vector_cmd(self.target, &self.list.cmds[v_idx]);
                     }
                     deferred.clear();
                 }
@@ -692,7 +727,7 @@ impl Frame<'_> {
 
         if !deferred.is_empty() {
             for &(v_idx, _) in &deferred {
-                execute_vector_cmd(self.target, &self.list.cmds[v_idx], self.list.ratio);
+                execute_vector_cmd(self.target, &self.list.cmds[v_idx]);
             }
             if capture_ground_after {
                 self.dispatch(&[], BandInit::None, true);

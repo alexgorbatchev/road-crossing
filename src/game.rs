@@ -32,11 +32,20 @@ impl Cause {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Play,
+    Choose,
     Pause,
     Confirm,
     Countdown(u64),
     Impact(Cause, u64),
     Result(Cause),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Solo,
+    Racer(usize),
+    Fox,
+    Rabbit,
 }
 #[derive(Clone, Copy, Debug)]
 struct Hop {
@@ -100,7 +109,8 @@ pub struct Game {
     pub initial_best: i32,
     pub settings: Settings,
     pub bloody: bool,
-    pub(crate) racer: Option<usize>,
+    pub(crate) role: Role,
+    pub(crate) wait_until: u64,
     pub(crate) impact_speed: f64,
     pub mode: Mode,
     pub facing: Direction,
@@ -138,7 +148,8 @@ impl Game {
             initial_best: settings.best,
             settings,
             bloody: false,
-            racer: None,
+            role: Role::Solo,
+            wait_until: 0,
             impact_speed: 0.,
             mode: Mode::Play,
             facing: Direction::Up,
@@ -196,6 +207,11 @@ impl Game {
         let at = self.hop.map_or(self.time, |hop| hop.start);
         self.water_landing.filter(|hit| at - hit.time < STEP)
     }
+    pub(crate) fn footing(&self) -> (f64, i32, u64) {
+        self.hop.map_or((self.x, self.y as i32, self.time), |h| {
+            (h.from.0, h.from.1 as i32, h.start)
+        })
+    }
     pub(crate) fn stumble_progress(&self) -> Option<f64> {
         self.stumble_at
             .map(|at| (self.time - at) as f64 / (self.ready - at) as f64)
@@ -214,6 +230,9 @@ impl Game {
         }
     }
     pub fn command(&mut self, dir: Direction) {
+        self.command_with(dir, None)
+    }
+    pub(crate) fn command_with(&mut self, dir: Direction, partner: Option<&Game>) {
         if self.mode != Mode::Play {
             return;
         }
@@ -241,6 +260,16 @@ impl Game {
             self.cues.push(Cue::Bump);
             return;
         }
+        if row != y
+            && let Some(other) = partner
+            && !self.can_cross(row, y, other)
+        {
+            self.wait_until = self.time + 1000;
+            self.bump_until = self.time + 120;
+            self.cues.push(Cue::Bump);
+            return;
+        }
+        self.wait_until = 0;
         self.hop = Some(Hop {
             facing_at_takeoff: self.started.then_some(self.facing),
             start: self.time,
@@ -251,15 +280,43 @@ impl Game {
         self.facing = dir;
         self.edge = 0;
         self.ready = self.time + STEP;
-        self.cues.push(Cue::Hop);
+        self.cues.push(if self.role == Role::Rabbit {
+            Cue::RabbitHop
+        } else {
+            Cue::Hop
+        });
     }
+    // Reserve both banks before anyone enters a crossing. The widest group
+    // has four hazards. Neither partner can use up the other's escape route
+    // during a hop, a buffered move, or a deflection back to the near bank.
+    fn can_cross(&self, from: i32, to: i32, other: &Game) -> bool {
+        if self.course.lane(from).kind != Kind::Bank {
+            return true;
+        }
+        let dir = (to - from).signum();
+        let bank = |mut row, step| {
+            while self.course.lane(row).kind != Kind::Bank {
+                row += step;
+            }
+            row
+        };
+        let near = other.hop.map_or(other.y, |h| {
+            if dir > 0 {
+                h.from.1.min(h.to.1)
+            } else {
+                h.from.1.max(h.to.1)
+            }
+        });
+        (bank(to, dir) - bank(near as i32, -dir)) * dir <= 6
+    }
+
     fn lose(&mut self, cause: Cause, speed: f64) {
         self.hop = None;
         self.stumble_at = None;
         self.edge = 0;
         self.queued = None;
         // A mid-hop hit can belong to either lane, even the one further
-        // away from the fox's centre. Retain the actual collider's motion.
+        // away from the courier's centre. Retain the actual collider's motion.
         self.impact_speed = speed;
         let (duration, cue) = if self.bloody {
             (BLOODY_MS, Cue::Gore(cause))
@@ -302,7 +359,7 @@ impl Game {
             if self.score % 15 == 0 {
                 self.level_until = self.time + 950
             }
-            if self.racer.is_none() && self.score > self.settings.best {
+            if self.role == Role::Solo && self.score > self.settings.best {
                 if self.settings.best == self.initial_best {
                     self.record_until = self.time + 1000;
                     self.cues.push(Cue::Best)
@@ -354,7 +411,7 @@ impl Game {
             let entering = self
                 .hop
                 .is_some_and(|h| h.from.1 != h.to.1 && h.to.1 == row as f64);
-            // Once deflected at the lane boundary, the fox only moves
+            // Once deflected at the lane boundary, the courier only moves
             // away from it. Keep sweeping traffic in the takeoff lane.
             if entering && self.stumble_at.is_some() {
                 continue;
@@ -386,7 +443,10 @@ impl Game {
         }
         first
     }
-    pub fn advance(&mut self, mut ms: u64) {
+    pub fn advance(&mut self, ms: u64) {
+        self.advance_with(ms, None)
+    }
+    pub(crate) fn advance_with(&mut self, mut ms: u64, partner: Option<&Game>) {
         while ms > 0 {
             match self.mode {
                 Mode::Play => {}
@@ -471,7 +531,7 @@ impl Game {
                 if self.time == self.ready {
                     self.stumble_at = None;
                     if let Some(dir) = self.queued.take() {
-                        self.command(dir)
+                        self.command_with(dir, partner)
                     }
                 }
             }

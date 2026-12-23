@@ -1,11 +1,18 @@
-mod race;
+mod duo;
 use super::*;
-use crate::game::{Cause, Mode};
+use crate::game::{Cause, Mode, Role};
 use tiny_skia::{LineCap, LineJoin, Stroke};
 
 const MINT: Color = 0x76ebd0;
 const SHADOW: Color = 0x0d203b;
 const CHERRY: Color = 0xab1234;
+
+#[derive(Clone, Copy, PartialEq)]
+enum TeamNotice {
+    WaitForFox,
+    WaitForRabbit,
+    LevelUp,
+}
 
 #[derive(PartialEq)]
 pub(super) struct Header {
@@ -15,7 +22,8 @@ pub(super) struct Header {
     highlight: bool,
     playing: bool,
     bloody: bool,
-    racer: Option<usize>,
+    role: Role,
+    notice: Option<TeamNotice>,
 }
 
 #[derive(Clone, Copy)]
@@ -175,7 +183,7 @@ impl Canvas<'_> {
         }
         let path = p.finish().unwrap();
         if let Some(list) = &mut self.record {
-            list.push_stroke_line(path, width as f32, color);
+            list.push_stroke_line(path, width as f32, color, self.ratio);
             return;
         }
         let s = self.ratio as f32;
@@ -264,15 +272,16 @@ impl Canvas<'_> {
         self.symbol(r.0 + 21., mid, icon, fg);
         self.label(186., mid, 13.5, r.2 - 68., s, fg)
     }
-    fn header(&mut self, g: &Game, pause: Rect) {
+    fn header(&mut self, g: &Game, pause: Rect, notice: Option<TeamNotice>) {
         let key = Header {
             pause,
             score: g.score,
             best: g.settings.best,
             highlight: g.record_until > g.time,
-            playing: g.racer.is_none() && g.mode == Mode::Play,
-            racer: g.racer,
+            playing: g.role == Role::Solo && g.mode == Mode::Play,
+            role: g.role,
             bloody: g.bloody,
+            notice,
         };
         // The header is stationary between landings. Compose its native
         // glyph outlines once, including their transparent curved edges.
@@ -297,10 +306,10 @@ impl Canvas<'_> {
                 .unwrap_or_else(|| Pixmap::new(width, height).unwrap());
             let saved_record = self.record.take();
             std::mem::swap(&mut layer_pixmap, &mut self.surface);
-            if let Some(side) = key.racer {
-                self.race_numbers(g, side, pause.1);
-            } else {
-                self.numbers(g, pause.1);
+            match key.role {
+                Role::Racer(side) => self.race_numbers(g, side, pause.1),
+                Role::Fox | Role::Rabbit => self.team_numbers(g, pause.1, notice),
+                Role::Solo => self.numbers(g, pause.1),
             }
             if key.playing {
                 self.pause_button(pause, g.bloody);
@@ -471,14 +480,27 @@ impl Canvas<'_> {
             self.label(180., y + 15., 12., 90., &label, INK)
         }
     }
+    fn system_bars(&mut self, l: Layout, unfolded: bool) {
+        self.dim(0., l.top * self.scale, 185);
+        let edge = self.height - l.bottom * self.scale;
+        self.dim(edge, self.height, 185);
+        if unfolded && l.bottom >= 48. {
+            // Three-button navigation can float above a tablet taskbar.
+            // Fade into the course beyond the glyphs' 30 dp footprint.
+            self.dim(edge - 30. * self.scale, edge, 162);
+            for i in 0..18 {
+                let y = edge - (48 - i) as f64 * self.scale;
+                self.dim(y, y + self.scale, 5 + i * 9);
+            }
+        }
+    }
     pub(super) fn hud(&mut self, g: &Game, l: Layout) {
         let depth = l.bottom * self.scale;
-        self.dim(0., l.top * self.scale, 185);
-        self.dim(self.height - depth, self.height, 185);
+        self.system_bars(l, l.supports_duo());
         let pause = self.logical(l.pause());
-        self.header(g, pause);
+        self.header(g, pause, None);
         if g.mode == Mode::Play {
-            if !g.started && l.supports_race() {
+            if !g.started && l.supports_duo() {
                 let r = self.logical(l.two_players());
                 self.panel(r, 11., GOLD);
                 self.label(
@@ -505,6 +527,13 @@ impl Canvas<'_> {
         let unit = self.scale * l.menu_scale();
         let width = self.logical(l.menu_header()).2;
         let title = match g.mode {
+            Mode::Choose => {
+                self.menu_card(l, "Two players", false);
+                self.mode_button(l, 0, "CO-OP", "Share one score", MINT);
+                self.mode_button(l, 1, "RACE", "Highest score wins", GOLD);
+                self.button(l, 2, "SOLO", INK, Symbol::Back);
+                return;
+            }
             Mode::Pause if g.bloody => "Bloody mode",
             Mode::Pause => "Paused",
             Mode::Confirm => "Restart?",

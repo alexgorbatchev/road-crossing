@@ -9,7 +9,7 @@ impl Canvas<'_> {
             let n = world::scatter(hash, i as u32);
             let x = i as f64;
             let point = self.project(x, y, 0.);
-            if point.0 < -28. || point.0 > 388. {
+            if point.0 < -28. || point.0 > self.width() + 28. {
                 continue;
             }
             let v = y + (n % 61) as f64 * 0.01 - 0.3;
@@ -59,7 +59,7 @@ impl Canvas<'_> {
     }
     pub(super) fn plant(&mut self, x: f64, y: f64, n: u32) {
         let at = self.project(x, y, 0.);
-        if at.0 < -51. || at.0 > 384. || at.1 < -18. || at.1 > self.height + 72. {
+        if at.0 < -51. || at.0 > self.width() + 24. || at.1 < -18. || at.1 > self.height + 72. {
             return;
         }
         let kind = (n % 5) as u8;

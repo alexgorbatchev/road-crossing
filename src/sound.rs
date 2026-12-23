@@ -13,12 +13,13 @@ pub enum Cue {
     Gore(Cause),
     Count,
     Start,
+    RabbitHop,
 }
 
 use crate::{
     course::{CLEAR, Kind, WARNING},
     game::{Game, Mode},
-    input::{RaceStage, Session},
+    input::{DuoStage, Session},
 };
 use std::f32::consts::TAU;
 use std::sync::{
@@ -27,7 +28,7 @@ use std::sync::{
 };
 pub const RATE: usize = 48000;
 use Cue::*;
-const CUES: [Cue; 17] = [
+const CUES: [Cue; 18] = [
     Hop,
     Bump,
     Step,
@@ -45,6 +46,7 @@ const CUES: [Cue; 17] = [
     Gore(Cause::Drift),
     Count,
     Start,
+    RabbitHop,
 ];
 
 impl Cue {
@@ -67,6 +69,7 @@ impl Cue {
             Gore(Cause::Drift) => 14,
             Count => 15,
             Start => 16,
+            RabbitHop => 17,
         }
     }
     pub fn mask(self) -> u32 {
@@ -166,6 +169,7 @@ fn synth(cue: Cue) -> Vec<f32> {
         Gore(_) => 1100,
         Count => 145,
         Start => 370,
+        RabbitHop => 108,
         _ => [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()],
     };
     let length = ms * RATE / 1000;
@@ -186,6 +190,13 @@ fn synth(cue: Cue) -> Vec<f32> {
                     let phase = 392. * t + 1390. * t * t;
                     0.26 * (sine(phase) + 0.22 * sine(phase * 2.) + 0.07 * sine(phase * 3.))
                         * (-18. * t).exp()
+                }
+                RabbitHop => {
+                    // A fifth above the fox, with a lighter attack. Both
+                    // takeoffs stay audible when the speakers sum to mono.
+                    let phase = 588. * t + 2085. * t * t;
+                    0.24 * (sine(phase) + 0.13 * sine(phase * 2.)) * (-21. * t).exp()
+                        + 0.045 * low * (-85. * t).exp()
                 }
                 Bump => 0.14 * pluck(t, 127., 44.) + 0.05 * low * (-80. * t).exp(),
                 Step => {
@@ -364,16 +375,16 @@ impl Soundtrack {
     /// Submit each cue once, including on frames where sound is disabled.
     pub fn publish(&self, session: &mut Session) -> bool {
         let enabled = session.animate() && !session.game.settings.muted;
-        let split = session.race.is_some();
+        let split = session.duo.is_some();
         if !enabled || split != self.split.load(Ordering::Relaxed) {
             self.silence();
         }
-        if let Some(race) = &mut session.race {
-            for (bus, game) in self.buses.iter().zip(&mut race.players) {
+        if let Some(duo) = &mut session.duo {
+            for (bus, game) in self.buses.iter().zip(&mut duo.players) {
                 if enabled {
-                    match race.stage {
-                        RaceStage::Countdown(_) => bus.send(Bed::default(), &game.cues),
-                        RaceStage::Finishing if game.mode == Mode::Play => bus.silence(),
+                    match duo.stage {
+                        DuoStage::Countdown(_) => bus.send(Bed::default(), &game.cues),
+                        DuoStage::Finishing if game.mode == Mode::Play => bus.silence(),
                         _ => bus.publish(game),
                     }
                 }
@@ -459,7 +470,7 @@ impl Mixer {
             let mut priority = false;
             for (i, (snd, pos)) in self.sounds.iter().zip(&mut self.cursors).enumerate() {
                 if let Some(&s) = snd.get(*pos) {
-                    if i >= 6 {
+                    if matches!(CUES[i], Tick | Bell | Loss(_) | Gore(_) | Count | Start) {
                         high += s;
                         priority |= *pos < RATE / 5
                     } else {

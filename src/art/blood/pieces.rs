@@ -103,27 +103,37 @@ fn ribs(m: &mut Model, p: Pose) {
     );
 }
 fn draw_part(m: &mut Model, g: &Game, part: Part, p: Pose) {
+    let bunny = g.role == crate::game::Role::Rabbit;
     match part {
         Part::Head => {
-            fox::draw_head(m, p, g.time, 0., 0., true);
+            courier::draw_head(m, p, g, 0., 0., true);
             m.cylinder(p.at(0., 0., -0.19), 0.18, 0.097, RED);
             m.cylinder(p.at(0., 0., -0.244), 0.08, 0.078, CREAM);
         }
         Part::Tail => {
             let base = p.at(0., -0.02, -0.26);
-            fox::draw_tail(m, base, 0.);
+            if bunny {
+                rabbit::tail(m, p);
+            } else {
+                courier::draw_tail(m, base, 0.);
+            }
             m.cylinder(base, 0.085, 0.06, RED);
         }
         Part::Bone => bone(m, p),
         Part::Skull => skull(m, p),
         Part::Ribs => ribs(m, p),
         Part::Paw => {
-            m.solid(p, (0.192, 0.19, 0.28), 0.041, 0xff7221);
+            m.solid(
+                p,
+                (0.192, 0.19, 0.28),
+                0.041,
+                if bunny { rabbit::FUR } else { 0xff7221 },
+            );
             m.solid(
                 p.at(0., -0.035, -0.119),
                 (0.214, 0.253, 0.168),
                 0.039,
-                0x452139,
+                if bunny { rabbit::PAW } else { 0x452139 },
             );
             m.cylinder(p.at(0., 0., 0.144), 0.108, 0.048, RED);
             m.solid(p.at(0., 0., 0.18), (0.074, 0.076, 0.12), 0.018, CREAM);
@@ -140,7 +150,7 @@ fn draw_part(m: &mut Model, g: &Game, part: Part, p: Pose) {
             m.solid(p.at(0., 0.128, 0.), (0.073, 0.112, 0.078), 0.016, RED);
         }
         Part::Pack => {
-            let (scarf, pack, _) = fox::uniform(g);
+            let (scarf, pack, _) = courier::uniform(g);
             m.solid(p, (0.31, 0.176, 0.272), 0.026, pack);
             m.solid(p.at(0., -0.03, 0.076), (0.32, 0.17, 0.12), 0.021, scarf);
             m.solid(p.at(0., -0.114, 0.), (0.077, 0.035, 0.085), 0.012, GOLD);
@@ -157,7 +167,7 @@ impl Canvas<'_> {
         let (u, v) = hit.origin();
         let bias = if u < 76. {
             1.
-        } else if u > 284. {
+        } else if u > self.width() - 76. {
             -1.
         } else {
             hit.direction
@@ -204,7 +214,7 @@ impl Canvas<'_> {
             let distance = t * (1.44 - 0.44 * t);
             let weight = if train { 1.34 } else { 1. };
             let dx = ((dx * bias + if train { 27. * hit.direction } else { 0. }) * weight)
-                .clamp(16. - u, 344. - u);
+                .clamp(16. - u, self.width() - 16. - u);
             let fall = hit.center().1 - v + dy + dx * SLOPE;
             let at = (u + distance * dx, v + fall * t - height * arc);
             let spin = (if i % 2 == 0 { 1. } else { -1. }) * bias;
@@ -248,7 +258,17 @@ impl Canvas<'_> {
                 } else {
                     spin * (t * TAU + 0.65)
                 });
-            let mut model = Model::for_canvas(self, pos, Rect(-39., -39., 78., 78.), 3);
+            let extent = if matches!(part, Head) && g.role == crate::game::Role::Rabbit {
+                58.
+            } else {
+                39.
+            };
+            let mut model = Model::for_canvas(
+                self,
+                pos,
+                Rect(-extent, -extent, 2. * extent, 2. * extent),
+                3,
+            );
             draw_part(&mut model, g, part, pose);
             model.draw(self);
         }
