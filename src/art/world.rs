@@ -124,6 +124,25 @@ impl Canvas<'_> {
             self.stripe(y + 0.025, TIMBER_HEIGHT, 0.074, steel);
         }
     }
+    /// A shift behind the wheel can leave dozens of remains. None of them
+    /// moves again, so they join the ground instead of every frame.
+    pub(super) fn litter(&mut self, g: &Game, crowd: &[&Game]) {
+        if crowd.is_empty() {
+            return;
+        }
+        let (first, last) = self.visible_rows(g);
+        for row in first.max(0)..=last {
+            let lane = g.course.lane(row);
+            if lane.hunted() && lane.kind == Kind::Track {
+                self.rails(f64::from(row), lane.clock(g.time));
+            }
+        }
+        for p in crowd {
+            if let Some(cause) = settled(p) {
+                self.spill(p, cause);
+            }
+        }
+    }
     pub(super) fn world(
         &mut self,
         g: &Game,
@@ -136,7 +155,7 @@ impl Canvas<'_> {
             let lane = g.course.lane(row);
             let y = row as f64;
             match lane.kind {
-                Kind::Track => self.rails(y, lane.clock(g.time)),
+                Kind::Track if !lane.hunted() => self.rails(y, lane.clock(g.time)),
                 Kind::Logs | Kind::Stones => self.current(g, row, lane),
                 _ => {}
             }
@@ -163,7 +182,11 @@ impl Canvas<'_> {
         let riders: Vec<(&Game, Option<&Game>)> = if crowd.is_empty() {
             riders.into_iter().flatten().collect()
         } else {
-            crowd.iter().map(|&p| (p, None)).collect()
+            crowd
+                .iter()
+                .filter(|p| settled(p).is_none())
+                .map(|&p| (p, None))
+                .collect()
         };
         let riders = riders.iter().copied();
         let impact = |p: &Game| matches!(p.mode, Mode::Impact(..) | Mode::Result(_));

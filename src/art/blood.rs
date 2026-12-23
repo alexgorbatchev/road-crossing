@@ -90,6 +90,13 @@ impl Canvas<'_> {
         let length = (g.impact_speed * SPAN * hit.burst).clamp(-94., 94.);
         // Shorter skids would bunch up into a comb.
         if !hit.water() && length.abs() > 30. {
+            // Tyres stay in their lane, even if they met the fox at the kerb.
+            let lane = self.project(g.x, f64::from(g.fallen_row()), 0.);
+            let (du, dv) = (lane.0 - hit.at.0, lane.1 - hit.at.1);
+            let offset = |dx: f64, dy: f64| {
+                let (x, y) = offset(dx, dy);
+                (x + du, y + dv)
+            };
             for side in [-1., 1.] {
                 for i in 0..7 {
                     let dx = length * i as f64 / 7.;

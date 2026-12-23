@@ -493,13 +493,16 @@ impl BandRle {
     }
 }
 
+/// Course, camera, settled remains and surface size.
+pub(super) type GroundKey = (u64, u64, usize, u32, u32);
+
 pub(super) struct GroundCache {
-    pub key: (u64, u64, u32, u32),
+    pub key: GroundKey,
     pub bands: Vec<BandRle>,
 }
 
 impl GroundCache {
-    pub fn new(key: (u64, u64, u32, u32), num_bands: usize) -> Self {
+    pub fn new(key: GroundKey, num_bands: usize) -> Self {
         let mut bands = Vec::with_capacity(num_bands);
         for _ in 0..num_bands {
             bands.push(BandRle::default());

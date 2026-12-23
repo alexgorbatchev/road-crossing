@@ -158,7 +158,9 @@ The mode also unlocks everything below. None of it appears in the normal game.
 
 **Killcam.** Replay the last two seconds at half speed with a closer camera and sound an octave down. Reproduce the recorded moves and the same impact exactly. A tap, Back or losing focus returns to the report.
 
-**Drive it.** Take the wheel of the vehicle that hit you for 30 seconds. Hold anywhere to accelerate and release to brake. Eight foxes wait at the roadside. They judge the gap by the same rules as a player and may freeze in the headlights. A fast approach keeps them on the grass, so slowing down lures them out. Count the hits and save the highest total.
+**Drive it.** Take the wheel of the vehicle that hit you for 30 seconds. Hold anywhere to accelerate and release to brake. Eight foxes cross back and forth. They judge the gap by the current speed, and three in four freeze in the headlights. A fast approach keeps some of them on the grass, so slowing down lures them out. Any contact with the moving vehicle is a hit. The remains stay on the road until the shift ends, and the next fox runs in from below the screen. No fox appears or disappears in view. Show one fixed line of instructions until the first release of the pedal, then hide it, repeat shifts included. Count the hits and save the highest total.
+
+Aim for about 9 hits a shift from a careful driver with a reaction time of 250 ms, and about 5 from one who never lifts.
 
 #### Nine Lives
 

@@ -5,9 +5,13 @@ use crate::game::{Cause, Direction, Game, Mode, Role, Settings};
 use crate::sound::Cue;
 
 /// The lane under control, far enough in to hide arrivals below the screen.
-pub const ROW: i32 = 12;
+pub const ROW: i32 = 17;
 const SHIFT_MS: u64 = 30_000;
 const FOXES: usize = 8;
+/// Least clearance a fox accepts, in seconds, and how much that varies.
+const NERVE: (f64, f64) = (0.4, 0.6);
+/// One fox in this many crosses without freezing in the headlights.
+const FEARLESS: u32 = 4;
 const STEP_MS: u64 = 8;
 /// The vehicle leaves one side of the screen and returns on the other.
 const EDGES: (f64, f64) = (-4., 14.);
@@ -21,6 +25,10 @@ enum Stage {
 
 struct Prey {
     game: Game,
+    /// Foxes cross back and forth, so the ones that make it stay in play.
+    heading: Direction,
+    /// How many rows past the road this fox walks before turning back.
+    stroll: i32,
     /// Hop again at this time, or look for a gap at the kerb.
     think: u64,
     /// Seconds of clearance this fox believes it needs.
@@ -35,6 +43,12 @@ pub struct Hunt {
     pub left: u64,
     pub speed: f64,
     prey: Vec<Prey>,
+    /// Everyone hit so far, left where they landed until the shift ends.
+    remains: Vec<Game>,
+    /// How long the pedal has been down, until its first release.
+    practice: u64,
+    /// The driver has used the pedal once and needs no more instructions.
+    pub(crate) coached: bool,
     body: Body,
     direction: f64,
     cause: Cause,
@@ -87,13 +101,16 @@ impl Hunt {
     }
 
     pub fn again(&self, seed: u64) -> Self {
-        Self::new(
-            self.body,
-            self.cause,
-            self.direction,
-            self.stage.settings,
-            seed,
-        )
+        Self {
+            coached: self.coached,
+            ..Self::new(
+                self.body,
+                self.cause,
+                self.direction,
+                self.stage.settings,
+                seed,
+            )
+        }
     }
 
     fn new(mut body: Body, cause: Cause, direction: f64, settings: Settings, seed: u64) -> Self {
@@ -112,14 +129,11 @@ impl Hunt {
         let mut stage = Game::on_course(seed, settings, course, Role::Racer(0));
         stage.bloody = true;
         stage.started = true;
+        let mut rng = Random(seed ^ 0x6a09_e667);
         let prey = (0..FOXES)
             .map(|i| {
-                Prey {
-                    game: stage.clone(),
-                    think: 0,
-                    nerve: 0.,
-                }
-                .placed(i, 9 - i as i32)
+                let x = [1., 4., 7., 2., 6., 3., 8., 5.][i];
+                Prey::new(&stage, x, ROW - 3 - i as i32, &mut rng)
             })
             .collect();
         let mut hunt = Self {
@@ -129,25 +143,21 @@ impl Hunt {
             left: SHIFT_MS,
             speed: 0.,
             prey,
+            remains: vec![],
+            practice: 0,
+            coached: false,
             body,
             direction,
             cause,
             state: Stage::Running,
-            rng: Random(seed ^ 0x6a09_e667),
+            rng,
         };
-        for fox in &mut hunt.prey {
-            fox.nerve = nerve(&mut hunt.rng);
-        }
         hunt.stage.cues.push(Cue::Start);
         hunt
     }
 
     pub fn running(&self) -> bool {
         self.state == Stage::Running
-    }
-    /// Milliseconds since the shift began.
-    pub fn age(&self) -> u64 {
-        SHIFT_MS - self.left
     }
     pub fn over(&self) -> bool {
         self.state == Stage::Over
@@ -168,7 +178,13 @@ impl Hunt {
         }
     }
     pub(crate) fn foxes(&self) -> impl Iterator<Item = &Game> {
-        self.prey.iter().map(|p| &p.game)
+        self.prey.iter().map(|p| &p.game).chain(&self.remains)
+    }
+    #[cfg(test)]
+    pub(crate) fn line_up(&mut self, row: f64) {
+        for fox in &mut self.prey {
+            fox.game.y = row;
+        }
     }
     /// Where the vehicle is across the strip, from 0 to 1.
     pub(crate) fn pan(&self) -> f64 {
@@ -202,41 +218,41 @@ impl Hunt {
             (self.speed - brake * seconds).max(0.)
         };
         let velocity = self.speed * self.direction;
+        if self.throttle {
+            self.practice += dt;
+        } else {
+            // A brush of the pedal teaches nobody anything.
+            self.coached |= self.practice >= 300;
+        }
         self.stage.time += dt;
+        for victim in &mut self.remains {
+            victim.advance(dt);
+            self.stage.cues.append(&mut victim.cues);
+        }
         for i in 0..self.prey.len() {
             let (body, direction) = (self.body, self.direction);
             let fox = &mut self.prey[i];
             fox.game.course.drive(ROW, body, velocity, direction);
-            let alive = fox.game.mode == Mode::Play;
             fox.game.advance(dt);
-            if alive && matches!(fox.game.mode, Mode::Impact(..)) {
-                self.kills += 1;
+            if fox.game.mode == Mode::Play {
+                fox.decide(body, velocity, &mut self.rng);
+                // Hops of the living would drown out the engine.
+                fox.game.cues.clear();
+                continue;
             }
-            fox.decide(body, velocity, &mut self.rng);
-            // Hops of the living would drown out the engine.
-            for cue in fox.game.cues.drain(..) {
-                if cue.is_gore() || matches!(cue, Cue::Rip | Cue::Bump) {
-                    self.stage.cues.push(cue);
-                }
+            self.kills += 1;
+            self.stage
+                .cues
+                .extend(fox.game.cues.drain(..).filter(|c| c.is_gore()));
+            // The next fox sets off at once, from below the screen.
+            let taken: Vec<_> = self.prey.iter().map(|p| p.game.x as i32).collect();
+            let mut col = self.rng.next_u32() as i32 & 7;
+            while taken.contains(&col) {
+                col = (col + 1) % 9;
             }
-            let gone = matches!(fox.game.mode, Mode::Result(_)) || fox.game.y > f64::from(ROW + 9);
-            if gone {
-                let taken: Vec<_> = self.prey.iter().map(|p| p.game.x as i32).collect();
-                let mut col = self.rng.next_u32() as i32 & 7;
-                while taken.contains(&col) {
-                    col = (col + 1) % 9;
-                }
-                let mut game = self.stage.clone();
-                game.cues.clear();
-                let mut fox = Prey {
-                    game,
-                    think: self.stage.time,
-                    nerve: nerve(&mut self.rng),
-                }
-                .placed(i, 1);
-                fox.game.x = f64::from(col);
-                self.prey[i] = fox;
-            }
+            let next = Prey::new(&self.stage, f64::from(col), 1, &mut self.rng);
+            self.remains
+                .push(std::mem::replace(&mut self.prey[i], next).game);
         }
         self.body.x += velocity * seconds;
         let half = self.body.len / 2.;
@@ -252,16 +268,22 @@ impl Hunt {
     }
 }
 
-fn nerve(rng: &mut Random) -> f64 {
-    // Crossing takes about 0.4 s. The boldest foxes round that down.
-    0.24 + f64::from(rng.next_u32() % 100) * 0.006
-}
-
 impl Prey {
-    fn placed(mut self, i: usize, row: i32) -> Self {
-        self.game.x = [1., 4., 7., 2., 6., 3., 8., 5.][i];
-        self.game.y = f64::from(row.max(1));
-        self
+    fn new(stage: &Game, x: f64, row: i32, rng: &mut Random) -> Self {
+        let mut game = stage.clone();
+        game.cues.clear();
+        // Every victim falls apart differently.
+        game.seed = rng.next_u32().into();
+        game.x = x;
+        game.y = f64::from(row);
+        Self {
+            think: game.time,
+            game,
+            heading: Direction::Up,
+            stroll: 2 + (rng.next_u32() % 3) as i32,
+            // Crossing takes about 0.4 s. Most foxes round that down.
+            nerve: NERVE.0 + f64::from(rng.next_u32() % 100) * 0.01 * NERVE.1,
+        }
     }
 
     fn decide(&mut self, body: Body, velocity: f64, rng: &mut Random) {
@@ -269,35 +291,47 @@ impl Prey {
         if !g.grounded() || g.time < self.think {
             return;
         }
-        if g.y as i32 == ROW - 1 {
+        // Rows left to the road. Negative once it is behind.
+        let ahead = if self.heading == Direction::Up {
+            ROW - g.y as i32
+        } else {
+            g.y as i32 - ROW
+        };
+        let pause = rng.next_u32();
+        if ahead <= -self.stroll {
+            self.heading = if self.heading == Direction::Up {
+                Direction::Down
+            } else {
+                Direction::Up
+            };
+            self.stroll = 2 + (pause % 3) as i32;
+            self.think = g.time + 200 + u64::from(pause >> 8) % 400;
+            return;
+        }
+        if ahead == 1 {
             // Judge the gap by the current speed. Foxes have no concept of
             // an accelerator, which is the driver's whole advantage.
-            let ahead = (g.x - body.x) * velocity.signum() - body.len / 2. - 0.25;
-            let passed = ahead < -body.len - 0.5;
+            let gap = (g.x - body.x) * velocity.signum() - body.len / 2. - 0.25;
+            let passed = gap < -body.len - 0.5;
             let covering = ((g.x - body.x).abs() - body.len / 2.) < 0.6;
             let clear = if velocity == 0. {
                 !covering
             } else {
-                // A speeding driver earns extra respect. A slow one, contempt.
-                let caution = self.nerve + 0.14 * (velocity.abs() - 2.).max(0.);
-                passed || (ahead > 0. && ahead / velocity.abs() > caution)
+                passed || (gap > 0. && gap / velocity.abs() > self.nerve)
             };
             if !clear {
                 self.think = g.time + 60;
                 return;
             }
         }
-        let kerb = g.y as i32 == ROW - 1;
-        g.command(Direction::Up);
-        // Amble up to the kerb, then get out of there. Every other fox
-        // stops to look at the headlights first.
-        let pause = rng.next_u32();
+        g.command(self.heading);
         self.think = g.time
             + STEP
-            + match g.y as i32 {
-                _ if kerb && pause.is_multiple_of(2) => 200 + u64::from(pause >> 8) % 500,
-                ROW.. => 0,
-                _ if kerb => 0,
+            + match ahead {
+                // Most of them stop to look at the headlights.
+                1 if !pause.is_multiple_of(FEARLESS) => 200 + u64::from(pause >> 8) % 600,
+                // Run to the scene, amble up to the kerb, then get across.
+                0 | 1 | 6.. => 0,
                 _ => u64::from(pause) % 140,
             };
     }

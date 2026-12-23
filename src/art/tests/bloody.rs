@@ -285,6 +285,7 @@ fn the_killcam_closes_in_and_the_shift_ends_on_a_card() {
     s.advance(500);
     let idle = board_of(&s, 360, 640);
     s.hunt.as_mut().unwrap().throttle = true;
+    s.advance(400);
     let pressed = board_of(&s, 360, 640);
     assert!(changed(&idle, &pressed) > 200);
     for _ in 0..2100 {
@@ -333,5 +334,63 @@ fn the_nine_lives_switch_keeps_its_proportions_on_an_unfolded_screen() {
             r.3
         );
         assert!(r.1 >= s.layout.two_players().1 + s.layout.two_players().3);
+    }
+}
+
+#[test]
+fn the_driving_hint_holds_still_and_then_stays_away() {
+    let mut s = session(bloody(Settings::default()));
+    s.game.mode = Mode::Result(Cause::Traffic);
+    s.hunt = crate::hunt::Hunt::after(&s.game, 3).map(Box::new);
+    let press = |s: &mut Session, down| {
+        s.hunt.as_mut().unwrap().throttle = down;
+        board_of(s, 360, 640)
+    };
+    let hint = press(&mut s, false);
+    assert!(hint == press(&mut s, true), "the hint flickers");
+    s.hunt.as_mut().unwrap().coached = true;
+    let plain = press(&mut s, false);
+    assert!(changed(&hint, &plain) > 2000);
+    assert!(plain == press(&mut s, true));
+}
+
+#[test]
+fn settled_remains_stay_on_the_ground_and_look_the_same_from_the_cache() {
+    for cause in [Cause::Traffic, Cause::Train] {
+        let mut s = session(bloody(Settings::default()));
+        s.game.mode = Mode::Result(cause);
+        s.hunt = crate::hunt::Hunt::after(&s.game, 3).map(Box::new);
+        let mut warm = Renderer::default();
+        let clean = pixel_count(warm.board(&s, 0, 360, 640), 0xff292e);
+        for i in 0..1800 {
+            s.hunt.as_mut().unwrap().throttle = i % 62 < 25;
+            s.advance(16);
+            if i % 150 == 0 {
+                let cached = warm.board(&s, 0, 360, 640).to_vec();
+                assert!(cached == warm.board(&s, 0, 360, 640), "frame {i}");
+                assert!(cached == board_of(&s, 360, 640), "frame {i}");
+            }
+        }
+        assert!(s.hunt.as_ref().unwrap().kills > 2);
+        assert!(pixel_count(&board_of(&s, 360, 640), 0xff292e) > clean + 500);
+    }
+}
+
+#[test]
+fn replacement_foxes_arrive_out_of_sight() {
+    let mut s = session(bloody(Settings::default()));
+    s.game.mode = Mode::Result(Cause::Traffic);
+    // The tallest cover screens are about 2.4 times as high as wide.
+    for (w, h) in [(360, 640), (360, 864), (400, 414)] {
+        s.resize(w.into(), h.into());
+        let hunt = crate::hunt::Hunt::after(&s.game, 3).unwrap();
+        s.hunt = Some(Box::new(hunt));
+        let row = |s: &mut Session, y| {
+            s.hunt.as_mut().unwrap().line_up(y);
+            board_of(s, w, h)
+        };
+        let first = row(&mut s, 1.);
+        assert!(first == row(&mut s, 0.), "visible at {w} by {h}");
+        assert!(changed(&first, &row(&mut s, 14.)) > 1000);
     }
 }

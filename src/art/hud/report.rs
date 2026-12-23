@@ -207,24 +207,21 @@ impl Canvas<'_> {
         }
     }
 
-    /// Shown until the driver has the hang of it, and again at a standstill.
+    /// Shown until the driver has let go of the pedal once, then never again.
+    /// The wording holds still so it cannot flicker with every press.
     fn pedal(&mut self, hunt: &Hunt, l: Layout) {
-        if hunt.age() > 6000 && hunt.speed > 0.1 {
+        if hunt.coached {
             return;
         }
         let limit = self.height - (l.bottom + 12.) * self.scale - 39.;
         let y = (self.height * 0.86).min(limit);
-        self.panel(Rect(84., y, 192., 34.), 17., INK);
+        self.panel(Rect(60., y, 240., 34.), 17., INK);
         let share = hunt.speed / hunt.top_speed();
-        self.rounded(Rect(98., y + 24., 164., 4.), 2., SHADOW, 255);
+        self.rounded(Rect(76., y + 24., 208., 4.), 2., SHADOW, 255);
         if share > 0.02 {
-            self.rounded(Rect(98., y + 24., 164. * share, 4.), 2., GOLD, 255);
+            self.rounded(Rect(76., y + 24., 208. * share, 4.), 2., GOLD, 255);
         }
-        let text = if hunt.throttle {
-            "LET GO TO BRAKE"
-        } else {
-            "HOLD TO DRIVE"
-        };
-        self.label(180., y + 12.5, 11., 160., text, CREAM);
+        let text = "HOLD TO DRIVE, LET GO TO BRAKE";
+        self.label(180., y + 12.5, 11., 212., text, CREAM);
     }
 }

@@ -227,6 +227,14 @@ impl Canvas<'_> {
             if (hit.burst >= duration) != grounded {
                 continue;
             }
+            // Identical victims in one lane would line up like wallpaper.
+            let (dx, dy) = if self.crowded {
+                let n = world::scatter(g.seed as u32, i as u32);
+                let (a, b) = (f64::from(n % 101) * 0.01, f64::from(n >> 8 & 127) / 127.);
+                (dx * (0.35 + 1.1 * a), dy + 26. * (b - 0.5))
+            } else {
+                (dx, dy)
+            };
             let t = (hit.burst / duration).min(1.);
             let arc = 4. * t * (1. - t);
             let distance = t * (1.44 - 0.44 * t);

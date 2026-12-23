@@ -17,7 +17,7 @@ mod vehicles;
 mod world;
 
 use crate::{
-    game::Game,
+    game::{Cause, Game, Mode},
     hunt::Hunt,
     input::{Duo, DuoMode, Layout, Rect, Session},
 };
@@ -112,6 +112,13 @@ enum View<'a> {
     Killcam,
     Hunt(&'a Hunt),
     Duo(&'a Duo, usize, bool),
+}
+/// Remains that have stopped moving, and what did it.
+fn settled(g: &Game) -> Option<Cause> {
+    match g.mode {
+        Mode::Result(cause) => Some(cause),
+        _ => None,
+    }
 }
 fn shade(c: Color, f: f64) -> Color {
     let channel = |s: u32| ((((c >> s) & 255) as f64 * f).min(255.) as u32) << s;
@@ -254,7 +261,12 @@ impl Renderer {
             self.width = w;
             self.world_ratio = ratio;
         }
-        let key = (g.seed, camera.to_bits(), w, h);
+        let crowd: Vec<&Game> = match view {
+            View::Hunt(hunt) => hunt.foxes().collect(),
+            _ => vec![],
+        };
+        let resting = crowd.iter().filter(|p| settled(p).is_some()).count();
+        let key = (g.seed, camera.to_bits(), resting, w, h);
         let num_bands = pool::band_count(h);
         let has_cached_ground = self
             .ground
@@ -291,14 +303,11 @@ impl Renderer {
 
         if !has_cached_ground {
             c.terrain(g);
+            c.litter(g, &crowd);
         }
         if let Some(rec) = &mut c.record {
             rec.terrain_end = rec.cmds.len();
         }
-        let crowd: Vec<&Game> = match view {
-            View::Hunt(hunt) => hunt.foxes().collect(),
-            _ => vec![],
-        };
         c.world(g, layout, partner, &crowd);
         c.ratio = hud_ratio;
         c.height = h as f64 / hud_ratio;

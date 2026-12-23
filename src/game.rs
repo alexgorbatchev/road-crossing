@@ -596,7 +596,10 @@ impl Game {
                 // arriving at the same instant wins, even in the other lane.
                 let along = start.0 + (end.0 - start.0) * t;
                 let contact = if parked
-                    || (entering && lane.kind == Kind::Road && along.abs() < half.0 - 1e-10)
+                    || (entering
+                        && lane.kind == Kind::Road
+                        && !lane.hunted()
+                        && along.abs() < half.0 - 1e-10)
                 {
                     Contact::Side { moving: !parked }
                 } else {

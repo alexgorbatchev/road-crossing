@@ -92,6 +92,10 @@ impl Lane {
     pub fn blocked(&self, col: i32) -> bool {
         (0..9).contains(&col) && self.blocks & (1 << col) != 0
     }
+    /// Under direct control, any contact with the vehicle counts as a hit.
+    pub(crate) fn hunted(&self) -> bool {
+        self.driven.is_some()
+    }
     pub fn clock(&self, time: u64) -> u64 {
         if self.driven.is_some() {
             // No timetable, so no warning and no lit rails either.
