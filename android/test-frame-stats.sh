@@ -2,6 +2,29 @@
 set -euo pipefail
 export LC_ALL=C
 
+# Folding can leave the previous display in SurfaceFlinger's list.
+history() {
+    echo "LAYER $1"
+    echo 16666667
+    echo "0 $2 1"
+    echo 0 9223372036854775807 1
+}
+for side in first last; do
+    result=$({
+        if [[ $side == first ]]; then history inner 2000000000; fi
+        history outer 1000000000
+        history empty 0
+        if [[ $side == last ]]; then history inner 2000000000; fi
+    } | awk -f android/presented-layer.awk)
+    [[ $result == 'inner 2000000000' ]]
+done
+for stamp in 0 1000000000; do
+    status=0
+    { history outer "$stamp"; history inner "$stamp"; } |
+        awk -f android/presented-layer.awk 2>/dev/null || status=$?
+    [[ $status == 2 ]]
+done
+
 # One old frame, one at the cutoff, 21 fresh frames and two pending buffers.
 # Only the middle column is actual presentation time. One frame takes 40 ms.
 fixture() {

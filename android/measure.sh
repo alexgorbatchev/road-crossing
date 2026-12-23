@@ -16,25 +16,28 @@ foreground() {
 }
 
 foreground
-layer=$(device dumpsys SurfaceFlinger --list | awk -v app="$activity" '
+layers=$(device dumpsys SurfaceFlinger --list | awk -v app="$activity" '
     { sub(/^RequestedLayerState[{]/, ""); sub(/[ }].*/, "") }
-    index($0, app "#") == 1 || $0 == app {print}
+    $0 == app || (index($0, app "#") == 1 && substr($0, length(app)+2) ~ /^[0-9]+$/) {print}
 ')
-if [[ $layer != "$activity" && ! ${layer#"$activity"} =~ ^#[0-9]+$ ]]; then
-    echo 'Expected a single active Road Crossing presentation surface' >&2
+if [[ -z $layers ]]; then
+    echo 'No Road Crossing presentation surface found' >&2
     exit 2
 fi
-latency() { device dumpsys SurfaceFlinger --latency "$layer"; }
-start=$(latency | awk 'NF==3 && $2 ~ /^[0-9]+$/ && $2 > 0 && $2 < 1e18 { last = $2 } END { printf "%.0f", last }')
-if [[ $start == 0 ]]; then
-    echo 'Android reported no presentation history for the game' >&2
-    exit 2
-fi
+# Android can keep a detached cover surface and its old frame history
+# after unfolding. Choose one surface before sampling, never mix histories.
+selected=$(
+    while IFS= read -r candidate; do
+        echo "LAYER $candidate"
+        device dumpsys SurfaceFlinger --latency "$candidate" </dev/null || exit 2
+    done <<< "$layers" | awk -f android/presented-layer.awk
+)
+read -r layer start <<< "$selected"
 {
     # Leave room for ADB overhead in the 128-entry history, even at 240 Hz.
     for _ in 1 2 3 4 5 6 7 8; do
         sleep 0.375
-        latency
+        device dumpsys SurfaceFlinger --latency "$layer"
         echo END_WINDOW
     done
     foreground
