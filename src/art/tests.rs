@@ -1,5 +1,6 @@
 mod bloody;
 mod duo;
+mod update;
 use super::*;
 use crate::{
     course::{Kind, PERIOD, TRAIN_SPEED, WARNING},

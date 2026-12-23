@@ -89,6 +89,20 @@ check: fmt-check lint lint-host test perf
 build $abi="arm64-v8a":
     bash android/package.sh "$abi"
 
+# Describe signed release APKs for installed copies of the game. Attach
+# dist/update.json to the same GitHub release.
+[positional-arguments]
+manifest notes *apks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    notes=$1; shift
+    metadata=$(cargo metadata --locked --format-version 1)
+    version=$(jq -er '.packages[] | select(.name=="road-crossing") | .version' <<< "$metadata")
+    updater=$(jq -er '.packages[] | select(.name=="gpui-updater") | .manifest_path' <<< "$metadata")
+    bash "$(dirname "$updater")/scripts/manifest.sh" --notes "$notes" --output dist/update.json \
+        --base-url "https://github.com/alexgorbatchev/road-crossing/releases/download/v$version" "$@"
+    cat dist/update.json
+
 # Launch the installed APK on the selected device.
 [positional-arguments]
 run serial *args:

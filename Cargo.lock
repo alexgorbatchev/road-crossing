@@ -1419,6 +1419,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0f9dae92b9bc15baa6e530c90bdd4c689d3710bd4d18c3566deb1d6ae182daf"
 
 [[package]]
+name = "gpui-updater"
+version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/gpui-updater?rev=dfbaa40c6e83f23f838af1117287296a70208420#dfbaa40c6e83f23f838af1117287296a70208420"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2922,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "road-crossing"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "android-activity",
  "async-channel",
@@ -2930,6 +2939,7 @@ dependencies = [
  "euclid",
  "gpui-pre",
  "gpui-pre-mobile",
+ "gpui-updater",
  "image",
  "log",
  "ndk",

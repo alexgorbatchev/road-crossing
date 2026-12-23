@@ -1,5 +1,6 @@
 mod duo;
 mod report;
+mod update;
 use super::*;
 use crate::game::{Cause, Mode, Role};
 use tiny_skia::{LineCap, LineJoin, Stroke};

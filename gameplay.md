@@ -12,7 +12,7 @@ Start on a grassy bank. Watch the lanes ahead, find a gap and tap to hop. Someti
 
 The game opens in solo play. Phones use portrait orientation. A large, nearly square inner screen works in either orientation. The starting view shows the course, a fox, a score of zero, the saved best and a short prompt to tap or swipe. Traffic and water move while you watch. The character is safe until the first move. The first valid move both starts the run and moves the character.
 
-The whole game surface acts as an invisible controller. A tap near the bottom corner does the same thing as a tap over the character or score. Players can swipe anywhere on the playfield and keep their thumbs clear of approaching hazards. Show no joystick or direction buttons. Only the pause button and the optional **2 Players** button intercept touches on the starting field. Keep the pause target at least 48 × 48 dp and clear of the score, cutout and system bars. Android retains its system gestures. Put the sound toggle in the pause menu.
+The whole game surface acts as an invisible controller. A tap near the bottom corner does the same thing as a tap over the character or score. Players can swipe anywhere on the playfield and keep their thumbs clear of approaching hazards. Show no joystick or direction buttons. Only the pause button and the optional **2 Players**, **Nine Lives** and **Update** buttons intercept touches on the starting field. Keep the pause target at least 48 × 48 dp and clear of the score, cutout and system bars. Android retains its system gestures. Put the sound toggle in the pause menu.
 
 | Gesture | Result |
 | --- | --- |
@@ -29,6 +29,12 @@ Directions follow the grid. Up means toward the far bank even though the lanes s
 - Reaching 24 dp of straight-line displacement commits one swipe immediately. Use the axis with the larger absolute displacement, favoring vertical movement on a tie. Lifting that finger cannot also trigger a tap.
 - A touch belongs to the surface where it starts. Dragging across pause during a swipe cannot open the menu. On pause, resume, loss or retry, discard unfinished gestures and wait for all fingers to lift before accepting new input.
 - Use a 200 ms hop followed by 67 ms of recovery on the landing tile. The fastest repeat interval is 267 ms, close to the observed eight-frame bursts. Ignore moves committed in the first 167 ms after takeoff. During the remaining 100 ms, queue the first direction and discard later inputs. At 267 ms validate the queued move from the current position and launch it if legal. A log carries its rider during recovery. Vehicle contact and drift still apply. Clear the queue on pause, loss or restart.
+
+## Updates
+
+Offer **Update** on the solo starting field when a newer version is published. Never show it during a run, on a pause or result card, or in a two-player mode. Stay silent when the check fails or finds nothing.
+
+The button opens a card with the version and its release notes. Freeze the field while the card is open. An update runs only while its card is open, so Android can never close a live run. **Not Now**, **Cancel** and Android Back stop it and return to the field. Nothing can stop it once Android is installing. Before asking Android for permission, explain why. Name the cause of a failure and offer to try again.
 
 ## Two players
 

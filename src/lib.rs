@@ -11,3 +11,4 @@ mod playback;
 pub mod replay;
 pub mod settings;
 pub mod sound;
+pub mod update;

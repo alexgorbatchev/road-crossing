@@ -91,6 +91,19 @@ On an isolated emulator, pause a run and change the simulated display cutout in 
 4. Capture a splash, traffic impact and train impact. Check the result after 500 ms. Retry with a fresh touch. Tie a saved best, then start a new process and verify the record. Cancel and confirm a restart separately.
 5. Play once muted, then relaunch. Check the sound setting, score and visible arrows. Restore sound and change Android's media volume. Record the device audio together with video for the timing checks.
 
+### Updates
+
+Installed copies read `update.json` from the latest GitHub release, so every release needs one. Sign both APKs with the release key first. Then describe exactly those files and attach the result to the release with them.
+
+```sh
+just manifest notes.md road-crossing-arm64-v8a.apk road-crossing-x86_64.apk
+```
+
+1. Install the previous release and set a best. Open the game after publishing. Check for **Update** on the starting field. Start a run and pause it. The button should be gone.
+2. Open the card and tap **Update**. Leave the settings screen without allowing installs, then return and allow them. The update should continue by itself or from the button.
+3. Cancel a download and start it again. Turn off the network during another and check for a clear message.
+4. Let it finish. Open the game and check the version, best and sound setting.
+
 ### Two players on a foldable
 
 1. Set a solo best and retry. Check the cover screen for the normal solo controls. Unfold before the first hop and tap **2 Players**. Check all three choices, return to Solo and reopen the menu.

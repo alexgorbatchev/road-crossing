@@ -3,6 +3,7 @@ use crate::course::Random;
 use crate::game::{Direction, Game, Mode};
 use crate::hunt::Hunt;
 use crate::replay::{Replay, Tape};
+use crate::update::Updates;
 mod duo;
 pub use duo::{Duo, DuoMode, DuoStage};
 
@@ -37,6 +38,7 @@ pub enum Event {
     Back,
     Focus(bool),
     Insets(f64, f64),
+    Update(gpui_updater::State),
 }
 
 /// Apply Android events and foreground time in their original order. No
@@ -52,6 +54,7 @@ pub struct Session {
     tape: Tape,
     pub replay: Option<Box<Replay>>,
     pub hunt: Option<Box<Hunt>>,
+    pub updates: Updates,
 }
 impl Session {
     pub fn new(game: Game) -> Self {
@@ -68,6 +71,7 @@ impl Session {
             tape: Tape::default(),
             replay: Option::None,
             hunt: Option::None,
+            updates: Updates::default(),
         }
     }
 
@@ -92,7 +96,7 @@ impl Session {
     }
 
     pub fn advance(&mut self, ms: u64) {
-        if !self.active {
+        if !self.active || self.updates.is_open() {
             return;
         }
         if let Some(duo) = &mut self.duo {
@@ -122,14 +126,27 @@ impl Session {
             self.gesture.clear()
         }
     }
+    /// New versions are offered on the solo starting field alone.
+    pub fn offers_update(&self) -> bool {
+        self.updates.is_offered()
+            && !self.game.started
+            && self.game.mode == Mode::Play
+            && self.duo.is_none()
+            && self.hunt.is_none()
+            && self.replay.is_none()
+    }
     pub fn can_leave(&self) -> bool {
-        self.duo.is_none()
+        !self.updates.is_open()
+            && self.duo.is_none()
             && self.hunt.is_none()
             && self.replay.is_none()
             && (matches!(self.game.mode, Mode::Result(_) | Mode::Delivered)
                 || (!self.game.started && self.game.mode == Mode::Play))
     }
     pub fn animate(&self) -> bool {
+        if self.updates.is_open() {
+            return false;
+        }
         if let Some(hunt) = &self.hunt {
             return self.active && hunt.running();
         }
@@ -247,7 +264,26 @@ impl Session {
                     self.game.pause()
                 }
             }
+            (_, Event::Update(state)) => {
+                self.gesture.clear();
+                self.updates.set(state);
+            }
             (_, Event::Touch(_)) if !self.active => {}
+            (_, Event::Touch(t)) if self.updates.is_open() => {
+                if t.phase == Phase::Additional {
+                    return;
+                }
+                let target = self.layout.menu_action(self.updates.actions(), t.x, t.y);
+                match self.gesture.touch(t, target) {
+                    AcceptUpdate => self.updates.accept(),
+                    LeaveUpdate => self.updates.leave(),
+                    _ => {}
+                }
+            }
+            (_, Event::Back) if self.updates.is_open() => {
+                self.gesture.clear();
+                self.updates.leave();
+            }
             (Some(duo), event) => {
                 let action = match event {
                     Event::Touch(t) => duo.touch(self.layout, t),
@@ -299,8 +335,14 @@ impl Session {
                 if t.phase == Phase::Additional {
                     return;
                 }
+                let offered = self.offers_update() && self.layout.update().contains(t.x, t.y);
                 let g = &mut self.game;
-                let action = self.gesture.touch(t, self.layout.target(g, t.x, t.y));
+                let target = if offered {
+                    OpenUpdate
+                } else {
+                    self.layout.target(g, t.x, t.y)
+                };
+                let action = self.gesture.touch(t, target);
                 match action {
                     Move(dir) => {
                         if g.bloody {
@@ -309,6 +351,7 @@ impl Session {
                         g.command(dir)
                     }
                     NineLives => g.toggle_nine_lives(),
+                    OpenUpdate => self.updates.open(),
                     Killcam => {
                         self.replay = self.tape.replay(g).map(Box::new);
                         self.gesture.clear();
@@ -357,6 +400,9 @@ pub enum Action {
     Skip,
     Drive,
     Throttle,
+    OpenUpdate,
+    AcceptUpdate,
+    LeaveUpdate,
     None,
 }
 use Action::*;
@@ -415,6 +461,14 @@ impl Layout {
         let top = pause.1 + pause.3.max(41. * u) + 8.;
         // Two lines of text that grow with the width.
         Rect(11. * u, top, 126. * u, (42. * u).max(48.))
+    }
+    /// Across from Nine Lives, under the pause button.
+    pub fn update(self) -> Rect {
+        let u = self.w / 360.;
+        let pause = self.pause();
+        let Rect(_, y, _, h) = self.nine_lives();
+        let w = 104. * u;
+        Rect(pause.0 + pause.2 - w, y, w, h)
     }
     /// The middle row of the report holds up to two controls.
     pub fn report_buttons(self, drive: bool) -> [Rect; 2] {

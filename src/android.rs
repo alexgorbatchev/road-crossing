@@ -3,6 +3,7 @@ use crate::{
     game::{Game, Settings},
     input::{Event, Phase, Session, Touch},
     playback::{self, Playback},
+    update::Request,
 };
 use android_activity::AndroidApp;
 use gpui::{
@@ -10,6 +11,7 @@ use gpui::{
     px,
 };
 use gpui_mobile::android::{host, jni};
+use gpui_updater::Updater;
 use std::{
     fs,
     path::PathBuf,
@@ -129,9 +131,10 @@ struct Root {
     file: PathBuf,
     stored: String,
     bands: Bands,
+    updater: Option<Updater>,
 }
 impl Root {
-    fn new(file: PathBuf, cx: &mut Context<Self>) -> Self {
+    fn new(file: PathBuf, updater: Option<Updater>, cx: &mut Context<Self>) -> Self {
         let stored = fs::read_to_string(&file).unwrap_or_default();
         let seed = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -168,6 +171,7 @@ impl Root {
             file,
             stored,
             bands: Bands::default(),
+            updater,
         }
     }
     fn tick(&mut self, now: Instant) {
@@ -189,6 +193,16 @@ impl Root {
             }
         }
         self.session.handle(event);
+        if let Some((updater, request)) = self
+            .updater
+            .as_ref()
+            .zip(self.session.updates.take_request())
+        {
+            match request {
+                Request::Install => updater.install(),
+                Request::Cancel => updater.cancel(),
+            }
+        }
         EXIT.store(self.session.can_leave(), Ordering::Release);
     }
     fn drain(&mut self) {
@@ -273,10 +287,20 @@ fn android_main(app: AndroidApp) {
     }
     let _ = fs::write(&marker, if fallback { "gl" } else { "auto" });
     jni::init_platform(&app);
+    // SAFETY: android-activity keeps both pointers valid while the app runs.
+    let updater = unsafe {
+        Updater::start(app.vm_as_ptr(), app.activity_as_ptr(), |state| {
+            let _ = INPUT
+                .0
+                .try_send(Timed(Instant::now(), Event::Update(state)));
+        })
+    }
+    .inspect_err(|e| log::warn!("Updates are off: {e}"))
+    .ok();
     let platform = jni::shared_platform().expect("Android platform unavailable");
     gpui::Application::with_platform(platform.into_rc()).run(move |cx| {
         cx.open_window(Default::default(), |_, cx| {
-            cx.new(|cx| Root::new(directory.join("score"), cx))
+            cx.new(|cx| Root::new(directory.join("score"), updater, cx))
         })
         .expect("cannot create window");
         let _ = fs::remove_file(&marker);

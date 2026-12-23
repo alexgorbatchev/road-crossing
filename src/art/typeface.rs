@@ -49,7 +49,7 @@ static FONT: LazyLock<Font> = LazyLock::new(|| {
 
 impl Canvas<'_> {
     /// Width of a line at a given cap height, before any fitting.
-    fn measure(height: f64, s: &str) -> f64 {
+    pub(super) fn measure(height: f64, s: &str) -> f64 {
         let spacing = FONT.cap * 0.033;
         let units: f64 = s
             .bytes()

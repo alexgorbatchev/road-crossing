@@ -16,6 +16,7 @@ mod typeface;
 mod vehicles;
 mod world;
 
+use crate::update::Updates;
 use crate::{
     game::{Cause, Game, Mode},
     hunt::Hunt,
@@ -109,6 +110,7 @@ const CLOSE_UP: f64 = 1.85;
 enum View<'a> {
     #[default]
     Solo,
+    Offer(&'a Updates),
     Killcam,
     Hunt(&'a Hunt),
     Duo(&'a Duo, usize, bool),
@@ -175,6 +177,7 @@ impl Renderer {
             let view = match &session.hunt {
                 Some(hunt) => View::Hunt(hunt),
                 None if session.replay.is_some() => View::Killcam,
+                None if session.offers_update() => View::Offer(&session.updates),
                 None => View::Solo,
             };
             return self.frame_with_hud(session.solo_view(), layout, w, h, view);
@@ -316,6 +319,10 @@ impl Renderer {
             View::Duo(duo, side, unfolded) => c.duo_hud(duo, side, layout, unfolded),
             View::Hunt(hunt) => c.hunt_hud(hunt, layout),
             View::Killcam => c.killcam_hud(layout),
+            View::Offer(updates) => {
+                c.hud(g, layout);
+                c.update_hud(updates, layout);
+            }
             View::Solo => c.hud(g, layout),
         }
 
