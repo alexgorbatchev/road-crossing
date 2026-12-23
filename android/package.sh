@@ -16,7 +16,7 @@ jar=$(latest "$ANDROID_HOME/platforms")/android.jar
 cargo metadata --locked --format-version 1 --filter-platform "$target" > "$work/metadata.json"
 mobile=$(jq -er '.packages[] | select(.name=="gpui-pre-mobile") | .manifest_path' "$work/metadata.json")
 code=$(jq -er '.packages[] | select(.name=="road-crossing") | .metadata.android["version-code"]' "$work/metadata.json")
-updater=$(jq -er '.packages[] | select(.name=="gpui-updater") | .manifest_path' "$work/metadata.json")
+updater=$(jq -er '.packages[] | select(.name=="gpui-mobile-updater") | .manifest_path' "$work/metadata.json")
 version=$(jq -er '.packages[] | select(.name=="road-crossing") | .version' "$work/metadata.json")
 out=$(jq -er .target_directory "$work/metadata.json")
 bridge=$(dirname "$mobile")/example/android/gradle/app/src/main/java/dev/gpui/mobile

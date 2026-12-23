@@ -1,7 +1,7 @@
 //! The offer of a new version. It appears on the starting field only, and an
 //! update runs only while its card is open, so Android never closes a live run.
 use crate::input::Action;
-pub use gpui_updater::{Reason, State, Update};
+pub use gpui_mobile_updater::{Reason, State, Update};
 
 /// What the player asked the updater to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,7 +11,7 @@ use gpui::{
     px,
 };
 use gpui_mobile::android::{host, jni};
-use gpui_updater::Updater;
+use gpui_mobile_updater::Updater;
 use std::{
     fs,
     path::PathBuf,

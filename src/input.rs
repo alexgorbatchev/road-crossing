@@ -38,7 +38,7 @@ pub enum Event {
     Back,
     Focus(bool),
     Insets(f64, f64),
-    Update(gpui_updater::State),
+    Update(gpui_mobile_updater::State),
 }
 
 /// Apply Android events and foreground time in their original order. No

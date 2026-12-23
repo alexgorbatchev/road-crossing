@@ -1166,6 +1166,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-mobile-updater"
+version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/gpui-mobile-updater?rev=8390ab21c574db5e42299ca77887bd6eeaa96ce2#8390ab21c574db5e42299ca77887bd6eeaa96ce2"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+]
+
+[[package]]
 name = "gpui-pre"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1417,15 +1426,6 @@ name = "gpui-pre-ztracing-macro"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0f9dae92b9bc15baa6e530c90bdd4c689d3710bd4d18c3566deb1d6ae182daf"
-
-[[package]]
-name = "gpui-updater"
-version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-updater?rev=dfbaa40c6e83f23f838af1117287296a70208420#dfbaa40c6e83f23f838af1117287296a70208420"
-dependencies = [
- "jni 0.22.4",
- "log",
-]
 
 [[package]]
 name = "half"
@@ -2937,9 +2937,9 @@ dependencies = [
  "async-channel",
  "bytemuck",
  "euclid",
+ "gpui-mobile-updater",
  "gpui-pre",
  "gpui-pre-mobile",
- "gpui-updater",
  "image",
  "log",
  "ndk",
