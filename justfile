@@ -99,6 +99,7 @@ manifest notes *apks:
     metadata=$(cargo metadata --locked --format-version 1)
     version=$(jq -er '.packages[] | select(.name=="road-crossing") | .version' <<< "$metadata")
     updater=$(jq -er '.packages[] | select(.name=="gpui-updater") | .manifest_path' <<< "$metadata")
+    mkdir -p dist
     bash "$(dirname "$updater")/scripts/manifest.sh" --notes "$notes" --output dist/update.json \
         --base-url "https://github.com/alexgorbatchev/road-crossing/releases/download/v$version" "$@"
     cat dist/update.json
