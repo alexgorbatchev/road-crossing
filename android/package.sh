@@ -21,7 +21,7 @@ bridge=$(dirname "$mobile")/example/android/gradle/app/src/main/java/dev/gpui/mo
 mkdir -p "$work/lib/$abi" "$work/classes" "$work/gen" "$work/assets"
 cp assets/fredoka/OFL.txt "$work/assets/Fredoka-OFL.txt"
 "$tools/aapt2" compile --dir android/res -o "$work/resources.zip"
-"$tools/aapt2" link -I "$jar" --manifest android/AndroidManifest.xml --version-code 10 --version-name "$version" \
+"$tools/aapt2" link -I "$jar" --manifest android/AndroidManifest.xml --version-code 11 --version-name "$version" \
     -A "$work/assets" --java "$work/gen" -o "$work/app.apk" "$work/resources.zip"
 javac -source 11 -target 11 -Xlint:-options -classpath "$jar" -d "$work/classes" \
     android/CrossingActivity.java "$bridge"/{GpuiClipboard,GpuiInputActivity,GpuiPlatformView,GpuiCamera,GpuiVideoPlayer}.java
