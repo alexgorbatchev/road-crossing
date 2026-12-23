@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::pack_throw;
 
 #[derive(Clone, Copy)]
 enum Part {
@@ -159,6 +160,16 @@ fn draw_part(m: &mut Model, g: &Game, part: Part, p: Pose) {
 }
 
 impl Canvas<'_> {
+    pub(in crate::art) fn lost_part(&mut self, g: &Game, at: Point, spin: f64) {
+        let mut m = Model::for_canvas(self, at, Rect(-30., -30., 60., 60.), 3);
+        let pose = Pose::new().yaw(0.4).tilt(-0.5).roll(spin);
+        match g.wounds {
+            1 => courier::draw_ear(&mut m, pose, g),
+            2 => draw_part(&mut m, g, Part::Tail, pose),
+            _ => draw_part(&mut m, g, Part::Pack, pose),
+        }
+        m.draw(self);
+    }
     pub(super) fn remains(&mut self, g: &Game, hit: Hit, grounded: bool) {
         use Part::*;
         // Separate silhouettes at the apex. The horizontal impulse on the
@@ -173,6 +184,9 @@ impl Canvas<'_> {
             hit.direction
         };
         let train = hit.cause == Cause::Train;
+        // The report quotes this distance, so undo the train's extra push.
+        let pack = pack_throw(hit.cause, g.impact_speed) * SPAN;
+        let pack = if train { pack / 1.34 - 27. } else { pack };
         let main = match hit.cause {
             Cause::Traffic => Head,
             Cause::Water => Tail,
@@ -180,7 +194,7 @@ impl Canvas<'_> {
         };
         let pieces = [
             (Bone, -56., -9., 28., 0.55, 1.18),
-            (Pack, 68., -7., 35., 0.58, 1.34),
+            (Pack, pack, -7., 35., 0.58, 1.34),
             (if train { Paw } else { Bone }, 28., 43., 31., 0.62, 1.3),
             (
                 if hit.water() { Bone } else { Tail },
@@ -206,6 +220,10 @@ impl Canvas<'_> {
             (main, 50., 16., 76., 0.86, 1.88),
         ];
         for (i, (part, dx, dy, height, duration, size)) in pieces.into_iter().enumerate() {
+            // Whatever a side bump already took is not here to fly off.
+            if (matches!(part, Tail) && g.wounds > 1) || (matches!(part, Pack) && g.wounds > 2) {
+                continue;
+            }
             if (hit.burst >= duration) != grounded {
                 continue;
             }

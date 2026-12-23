@@ -1,5 +1,8 @@
 //! Each group repeats as a unit. This makes a finite check cover *all* arrival times.
+mod jam;
+mod wreck;
 use std::collections::VecDeque;
+pub use wreck::Wreck;
 
 pub const LEFT: f64 = -0.5;
 pub const RIGHT: f64 = 8.5;
@@ -37,8 +40,13 @@ pub struct Lane {
     seed: u64,
     phase: u64,
     bodies: Vec<Body>,
+    /// A body in the road and the moment it fell. Traffic behind it stops.
+    jam: Option<(f64, u64)>,
+    /// A vehicle under direct control replaces the lane's own traffic.
+    driven: Option<(Body, f64)>,
 }
 
+#[derive(Clone)]
 pub struct Random(pub u64);
 impl Random {
     // SplitMix64. All variation comes from the attempt seed, never the frame rate.
@@ -77,12 +85,18 @@ impl Lane {
             seed: 0,
             phase: 0,
             bodies: vec![],
+            jam: None,
+            driven: None,
         }
     }
     pub fn blocked(&self, col: i32) -> bool {
         (0..9).contains(&col) && self.blocks & (1 << col) != 0
     }
     pub fn clock(&self, time: u64) -> u64 {
+        if self.driven.is_some() {
+            // No timetable, so no warning and no lit rails either.
+            return CLEAR;
+        }
         (time + self.phase) % PERIOD
     }
     pub fn train_x(&self, time: u64) -> f64 {
@@ -96,14 +110,32 @@ impl Lane {
     // Enumerate copies in world space, including the offscreen margins. Objects
     // never teleport at a screen edge, even for a pattern shorter than the screen.
     pub fn visit(&self, time: u64, lo: f64, hi: f64, mut f: impl FnMut(Body)) {
+        self.visit_moving(time, lo, hi, |b, _| f(b));
+    }
+    /// Report each body with its own velocity. Only queued traffic and a
+    /// driven vehicle ever differ from the speed of the lane.
+    pub fn visit_moving(&self, time: u64, lo: f64, hi: f64, mut f: impl FnMut(Body, f64)) {
+        if let Some((b, speed)) = self.driven {
+            if b.x + b.len / 2. >= lo && b.x - b.len / 2. <= hi {
+                f(b, speed);
+            }
+            return;
+        }
+        if let Some((x, at)) = self.jam.filter(|&(_, at)| time >= at) {
+            self.visit_queue(x, at, time, (lo, hi), f);
+            return;
+        }
         if self.kind == Track {
             let x = self.train_x(time);
             if x + 6. >= lo && x - 6. <= hi {
-                f(Body {
-                    x,
-                    len: 12.,
-                    paint: self.decor,
-                });
+                f(
+                    Body {
+                        x,
+                        len: 12.,
+                        paint: self.decor,
+                    },
+                    self.speed,
+                );
             }
             return;
         }
@@ -111,12 +143,12 @@ impl Lane {
         let travel = self.speed * self.clock(time) as f64 / 1000.;
         for b in &self.bodies {
             if self.speed == 0. {
-                f(*b);
+                f(*b, 0.);
                 continue;
             }
             let mut x = (b.x + travel - lo + b.len / 2.).rem_euclid(pitch) + lo - b.len / 2.;
             while x <= hi + b.len / 2. {
-                f(Body { x, ..*b });
+                f(Body { x, ..*b }, self.speed);
                 x += pitch;
             }
         }
@@ -356,12 +388,14 @@ impl Plan {
     }
 }
 
+#[derive(Clone)]
 pub struct Course {
     rng: Random,
     plans: Vec<Plan>,
     focus: i32,
     base: i32,
     rows: VecDeque<Lane>,
+    wrecks: Vec<Wreck>,
 }
 impl Course {
     pub fn new(seed: u64) -> Self {
@@ -374,6 +408,7 @@ impl Course {
             focus: 0,
             base: 0,
             rows,
+            wrecks: vec![],
         };
         course.prepare(0);
         course
@@ -411,6 +446,8 @@ impl Course {
                 .push_front(self.plans[self.base as usize].build(self.base));
         }
         self.rows.truncate((last - first + 1) as usize);
+        // Rebuilt lanes start clean. Put earlier bodies back in the road.
+        self.restore_jams();
     }
     fn river_fits(&self, pending: &[Kind]) -> bool {
         // Count both accepted rows and the unfinished group. A level

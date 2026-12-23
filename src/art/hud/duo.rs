@@ -48,6 +48,16 @@ impl Canvas<'_> {
             let team = duo.team_progress();
             let [fox, rabbit] = &duo.players;
             let notice = match stage {
+                Running if matches!(fox.mode, Mode::Down(_)) => Some(if rabbit.hauling {
+                    TeamNotice::DragFox
+                } else {
+                    TeamNotice::FetchFox
+                }),
+                Running if matches!(rabbit.mode, Mode::Down(_)) => Some(if fox.hauling {
+                    TeamNotice::DragRabbit
+                } else {
+                    TeamNotice::FetchRabbit
+                }),
                 Running if fox.wait_until > fox.time => Some(TeamNotice::WaitForRabbit),
                 Running if rabbit.wait_until > rabbit.time => Some(TeamNotice::WaitForFox),
                 Running if team.level_until > team.time => Some(TeamNotice::LevelUp),
@@ -233,11 +243,24 @@ impl Canvas<'_> {
     }
 
     pub(super) fn team_numbers(&mut self, g: &Game, y: f64, notice: Option<TeamNotice>) {
+        if let Some((verb, name, color)) = match notice {
+            Some(TeamNotice::FetchFox) => Some(("GO AND GET", "FOX", MINT)),
+            Some(TeamNotice::FetchRabbit) => Some(("GO AND GET", "RABBIT", GOLD)),
+            Some(TeamNotice::DragFox) => Some(("DRAG TO GRASS", "FOX", MINT)),
+            Some(TeamNotice::DragRabbit) => Some(("DRAG TO GRASS", "RABBIT", GOLD)),
+            _ => None,
+        } {
+            self.panel(Rect(11., y, 82., 41.), 11., CHERRY);
+            self.label(52., y + 11., 8.5, 70., verb, CREAM);
+            self.label(52., y + 27.5, 12., 70., name, color);
+            self.score_panel(g, 100., y, GOLD);
+            return;
+        }
         let (label, color) = match notice {
             Some(TeamNotice::WaitForRabbit) => ("RABBIT", GOLD),
             Some(TeamNotice::WaitForFox) => ("FOX", MINT),
             Some(TeamNotice::LevelUp) => ("LEVEL UP", GOLD),
-            None => ("CO-OP", MINT),
+            _ => ("CO-OP", MINT),
         };
         self.panel(Rect(11., y, 82., 41.), 11., color);
         if matches!(
@@ -277,7 +300,11 @@ impl Canvas<'_> {
             y + 11.5,
             9.8,
             222.,
-            "Both cross to score. One shared life.",
+            if duo.feud() {
+                "Land on your partner to shove. Drag the dead to grass."
+            } else {
+                "Both cross to score. One shared life."
+            },
             CREAM,
         );
         for (i, &ready) in duo.ready.iter().enumerate() {

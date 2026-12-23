@@ -1,5 +1,6 @@
 use super::*;
 use crate::game::Direction;
+use crate::input::{Event, Phase, Touch};
 
 fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt()
@@ -152,7 +153,6 @@ fn bloody_impacts_preempt_gameplay_and_stop_on_focus_loss_or_mute() {
 }
 
 fn two_players(button_y: f64) -> Session {
-    use crate::input::{Event, Phase, Touch};
     let mut s = Session::new(Game::new(77, Default::default()));
     s.resize(800., 820.);
     for (x, y) in [(585., 90.), (400., button_y), (200., 90.), (600., 90.)] {
@@ -278,4 +278,91 @@ fn stereo_countdown_and_launch_stop_on_pause_mute_or_fold_without_stale_tails() 
     assert!(bus.publish(&mut s));
     bus.read(&mut mixers, &mut out);
     assert_eq!(rms(&out), 0.);
+}
+
+#[test]
+fn a_replay_plays_an_octave_down_and_its_tail_stops_on_exit() {
+    let crossings = |slow| {
+        let mut m = Mixer {
+            slow_motion: slow,
+            ..Mixer::default()
+        };
+        let mut out = vec![0.; RATE / 25];
+        m.render(Hop.mask(), Bed::default(), &mut out);
+        let left: Vec<_> = out.chunks(2).map(|s| s[0]).collect();
+        left.windows(2)
+            .filter(|w| (w[0] < 0.) != (w[1] < 0.))
+            .count() as f64
+    };
+    let ratio = crossings(false) / crossings(true);
+    assert!((1.7..2.4).contains(&ratio), "{ratio}");
+
+    let bus = Bus::default();
+    let mut m = Mixer::default();
+    let mut out = vec![0.; 480];
+    bus.send(Bed::default(), &[Hop], true);
+    bus.read(&mut m, &mut out);
+    assert!(m.slow_motion);
+    // The device asks for more than one buffer per frame.
+    bus.read(&mut m, &mut out);
+    assert!(m.slow_motion);
+    bus.send(Bed::default(), &[], false);
+    bus.read(&mut m, &mut out);
+    assert!(!m.slow_motion);
+}
+
+fn after_a_crash() -> Session {
+    let mut g = Game::new(5, Default::default());
+    g.bloody = true;
+    g.started = true;
+    g.impact_speed = 3.;
+    let mut s = Session::new(g);
+    s.resize(412., 915.);
+    s.handle(Event::Insets(39., 24.));
+    s.game.mode = Mode::Result(Cause::Traffic);
+    let drive = s.layout.report_buttons(true)[1];
+    for phase in [Phase::Down, Phase::Up] {
+        s.handle(Event::Touch(Touch {
+            id: 0,
+            phase,
+            x: drive.0 + 4.,
+            y: drive.1 + 4.,
+            time: 0,
+        }));
+    }
+    assert!(s.hunt.is_some());
+    s
+}
+
+#[test]
+fn the_engine_rises_with_the_pedal_and_mute_silences_the_shift() {
+    let level = |muted| {
+        let mut s = after_a_crash();
+        s.game.settings.muted = muted;
+        s.advance(200);
+        let sound = Soundtrack::default();
+        let mut m = Mixer::default();
+        let mut listen = |s: &mut Session| {
+            sound.publish(s);
+            let mut out = vec![0.; RATE / 10];
+            // Let the starting signal fade before measuring the engine.
+            for _ in 0..12 {
+                sound.buses[0].read(&mut m, &mut out);
+            }
+            s.hunt.as_mut().unwrap().stage.cues.clear();
+            sound.publish(s);
+            sound.buses[0].read(&mut m, &mut out);
+            rms(&out)
+        };
+        let idle = listen(&mut s);
+        s.hunt.as_mut().unwrap().throttle = true;
+        for _ in 0..60 {
+            s.advance(16);
+        }
+        s.hunt.as_mut().unwrap().stage.cues.clear();
+        (idle, listen(&mut s))
+    };
+    let (idle, fast) = level(false);
+    assert!(idle > 0. && fast > idle, "{idle} {fast}");
+    assert_eq!(level(true), (0., 0.));
 }

@@ -5,6 +5,7 @@ mod bank;
 mod blood;
 mod courier;
 mod ground;
+mod haunt;
 mod hud;
 mod model;
 mod pool;
@@ -17,6 +18,7 @@ mod world;
 
 use crate::{
     game::Game,
+    hunt::Hunt,
     input::{Duo, DuoMode, Layout, Rect, Session},
 };
 use model::{Model, Pose};
@@ -53,6 +55,7 @@ enum Asset {
         bank: bool,
     },
     Sleeper,
+    Cross(u8),
     Signal,
     Car {
         van: bool,
@@ -92,7 +95,23 @@ struct Canvas<'a> {
     height: f64,
     camera: f64,
     look_ahead: f64,
+    /// The column in the middle of the screen on the camera's own row.
+    middle: f64,
     time: u64,
+    /// Several victims at once share one screen without dimming it.
+    crowded: bool,
+}
+
+/// How close the killcam gets.
+const CLOSE_UP: f64 = 1.85;
+
+#[derive(Clone, Copy, Default)]
+enum View<'a> {
+    #[default]
+    Solo,
+    Killcam,
+    Hunt(&'a Hunt),
+    Duo(&'a Duo, usize, bool),
 }
 fn shade(c: Color, f: f64) -> Color {
     let channel = |s: u32| ((((c >> s) & 255) as f64 * f).min(255.) as u32) << s;
@@ -139,14 +158,19 @@ impl Renderer {
     /// Render directly into a reused internal BGRA framebuffer and return a
     /// borrowed slice, avoiding per-frame full-screen heap allocations.
     pub fn frame(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> &[u8] {
-        self.frame_with_hud(g, layout, w, h, None)
+        self.frame_with_hud(g, layout, w, h, View::Solo)
     }
 
     /// Each board has a separate cache and renders at its actual pixel width.
     pub fn board(&mut self, session: &Session, side: usize, w: u32, h: u32) -> &[u8] {
         let mut layout = session.layout;
         let Some(duo) = &session.duo else {
-            return self.frame(&session.game, layout, w, h);
+            let view = match &session.hunt {
+                Some(hunt) => View::Hunt(hunt),
+                None if session.replay.is_some() => View::Killcam,
+                None => View::Solo,
+            };
+            return self.frame_with_hud(session.solo_view(), layout, w, h, view);
         };
         if session.split_screen() {
             layout.w *= 0.5;
@@ -163,29 +187,23 @@ impl Renderer {
             layout,
             w,
             h,
-            Some((duo, side, session.layout.supports_duo())),
+            View::Duo(duo, side, session.layout.supports_duo()),
         )
     }
 
-    fn frame_with_hud(
-        &mut self,
-        g: &Game,
-        layout: Layout,
-        w: u32,
-        h: u32,
-        duo: Option<(&Duo, usize, bool)>,
-    ) -> &[u8] {
+    fn frame_with_hud(&mut self, g: &Game, layout: Layout, w: u32, h: u32, view: View) -> &[u8] {
         let recycled = self
             .frame
             .take()
             .filter(|f| f.width() == w && f.height() == h);
-        let target = self.render_into_pixmap(g, layout, w, h, recycled, duo);
+        let target = self.render_into_pixmap(g, layout, w, h, recycled, view);
         self.frame.insert(target).data()
     }
 
     /// Render directly into a fresh owned BGRA `Vec<u8>` with no extra copy.
     pub fn render(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> Vec<u8> {
-        self.render_into_pixmap(g, layout, w, h, None, None).take()
+        self.render_into_pixmap(g, layout, w, h, None, View::Solo)
+            .take()
     }
 
     /// The platform retains the displayed image while gameplay is suspended.
@@ -202,13 +220,15 @@ impl Renderer {
         w: u32,
         h: u32,
         recycled: Option<Pixmap>,
-        duo: Option<(&Duo, usize, bool)>,
+        view: View,
     ) -> Pixmap {
         let reused_surface = recycled.is_some();
         let surface =
             recycled.unwrap_or_else(|| Pixmap::new(w, h).expect("non-empty Android surface"));
-        let partner =
-            duo.and_then(|(d, i, _)| (d.mode == DuoMode::Coop).then_some(&d.players[1 - i]));
+        let partner = match view {
+            View::Duo(d, i, _) if d.mode == DuoMode::Coop => Some(&d.players[1 - i]),
+            _ => None,
+        };
         let hud_ratio = w as f64 / 360.;
         let (ratio, camera, still) = if let Some(other) = partner {
             // Half a hop of camera travel per player. At the extremes of
@@ -220,6 +240,9 @@ impl Renderer {
             let camera = (center(g.y) + center(other.y)) * 0.5 - 1.;
             let ratio = (w as f64 / 412.).min(h as f64 / 440.);
             (ratio, camera, g.y.fract() == 0. && other.y.fract() == 0.)
+        } else if matches!(view, View::Killcam) {
+            // Follow the courier, not the course, and leave the sky out.
+            (hud_ratio * CLOSE_UP, g.y - 0.5, false)
         } else {
             let camera = g.camera();
             (hud_ratio, camera, camera == g.course.focus() as f64)
@@ -252,8 +275,18 @@ impl Renderer {
             height: height_units,
             camera,
             // Start the pair on opposite sides of the centre fold.
-            look_ahead: if partner.is_some() { 1. } else { LOOK_AHEAD },
+            look_ahead: match view {
+                View::Killcam => 0.5,
+                _ if partner.is_some() => 1.,
+                _ => LOOK_AHEAD,
+            },
+            middle: if matches!(view, View::Killcam) {
+                g.x
+            } else {
+                4.
+            },
             time: g.time,
+            crowded: matches!(view, View::Hunt(_)),
         };
 
         if !has_cached_ground {
@@ -262,14 +295,19 @@ impl Renderer {
         if let Some(rec) = &mut c.record {
             rec.terrain_end = rec.cmds.len();
         }
-        c.world(g, layout, partner);
+        let crowd: Vec<&Game> = match view {
+            View::Hunt(hunt) => hunt.foxes().collect(),
+            _ => vec![],
+        };
+        c.world(g, layout, partner, &crowd);
         c.ratio = hud_ratio;
         c.height = h as f64 / hud_ratio;
         c.scale = 360. / layout.w.max(1.);
-        if let Some((duo, side, unfolded)) = duo {
-            c.duo_hud(duo, side, layout, unfolded);
-        } else {
-            c.hud(g, layout);
+        match view {
+            View::Duo(duo, side, unfolded) => c.duo_hud(duo, side, layout, unfolded),
+            View::Hunt(hunt) => c.hunt_hud(hunt, layout),
+            View::Killcam => c.killcam_hud(layout),
+            View::Solo => c.hud(g, layout),
         }
 
         let mut list = c.record.take().unwrap();
@@ -439,14 +477,14 @@ impl Canvas<'_> {
     // vector can depend on distance or landmarks slip as the camera eases.
     fn project(&self, x: f64, row: f64, z: f64) -> Point {
         let d = row - self.camera;
-        let dx = (x - 4.) * SPAN + SLANT * (d - self.look_ahead);
+        let dx = (x - self.middle) * SPAN + SLANT * (d - self.look_ahead);
         (
             self.width() * 0.5 + dx,
             self.height * 0.665 + SLOPE * dx - PITCH * d - RISE * z,
         )
     }
     fn center_column(&self, row: f64) -> f64 {
-        4. - SLANT * (row - self.camera - self.look_ahead) / SPAN
+        self.middle - SLANT * (row - self.camera - self.look_ahead) / SPAN
     }
     // Keep origins locked to the world grid as the visible part of an
     // oblique row changes. Two extra tiles cover shadows and overhangs.

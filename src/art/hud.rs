@@ -1,4 +1,5 @@
 mod duo;
+mod report;
 use super::*;
 use crate::game::{Cause, Mode, Role};
 use tiny_skia::{LineCap, LineJoin, Stroke};
@@ -12,6 +13,10 @@ enum TeamNotice {
     WaitForFox,
     WaitForRabbit,
     LevelUp,
+    FetchFox,
+    FetchRabbit,
+    DragFox,
+    DragRabbit,
 }
 
 #[derive(PartialEq)]
@@ -24,6 +29,7 @@ pub(super) struct Header {
     bloody: bool,
     role: Role,
     notice: Option<TeamNotice>,
+    lives: Option<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -282,6 +288,7 @@ impl Canvas<'_> {
             role: g.role,
             bloody: g.bloody,
             notice,
+            lives: g.lives,
         };
         // The header is stationary between landings. Compose its native
         // glyph outlines once, including their transparent curved edges.
@@ -372,6 +379,12 @@ impl Canvas<'_> {
     }
     fn numbers(&mut self, g: &Game, y: f64) {
         self.score_panel(g, 11., y, MINT);
+        if let Some(left) = g.lives {
+            self.panel(Rect(135., y, 73., 41.), 11., CHERRY);
+            self.label(171.5, y + 11., 8.5, 63., "FOXES LEFT", CREAM);
+            self.label(171.5, y + 27.5, 14., 63., &left.to_string(), CREAM);
+            return;
+        }
         let record = g.record_until > g.time;
         self.panel(
             Rect(135., y, 73., 41.),
@@ -512,6 +525,9 @@ impl Canvas<'_> {
                     INK,
                 );
             }
+            if !g.started && g.bloody {
+                self.nine_lives_switch(g, self.logical(l.nine_lives()));
+            }
             self.live(g, pause, depth);
             return;
         }
@@ -532,6 +548,14 @@ impl Canvas<'_> {
                 self.mode_button(l, 0, "CO-OP", "Share one score", MINT);
                 self.mode_button(l, 1, "RACE", "Highest score wins", GOLD);
                 self.button(l, 2, "SOLO", INK, Symbol::Back);
+                return;
+            }
+            Mode::Result(cause) if g.bloody => {
+                self.report(g, l, cause);
+                return;
+            }
+            Mode::Delivered => {
+                self.delivered(g, l);
                 return;
             }
             Mode::Pause if g.bloody => "Bloody mode",
@@ -555,7 +579,11 @@ impl Canvas<'_> {
                     m - 6. * unit,
                     13.,
                     width - 39.,
-                    "Your best stays saved.",
+                    if g.lives.is_some() {
+                        "All nine foxes start over."
+                    } else {
+                        "Your best stays saved."
+                    },
                     INK,
                 );
                 self.button(l, 1, "CANCEL", MINT, Symbol::Back);
@@ -622,9 +650,16 @@ impl Canvas<'_> {
     }
 
     fn menu_card(&mut self, l: Layout, title: &str, bloody: bool) {
+        self.tall_card(l, title, bloody, 0.);
+    }
+
+    /// Raise the heading by `extra` to make room for more text.
+    fn tall_card(&mut self, l: Layout, title: &str, bloody: bool, extra: f64) {
         let unit = self.scale * l.menu_scale();
-        let bar @ Rect(x, y, width, _) = self.logical(l.menu_header());
-        self.panel(Rect(x, y, width, 279. * unit), 21., CREAM);
+        let Rect(x, y, width, h) = self.logical(l.menu_header());
+        let y = y - extra * unit;
+        let bar = Rect(x, y, width, h);
+        self.panel(Rect(x, y, width, (279. + extra) * unit), 21., CREAM);
         let color = if bloody { CHERRY } else { INK };
         self.rounded(bar, 21., color, 255);
         self.rect(x, y + 37. * unit, width, 28. * unit, color);

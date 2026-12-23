@@ -108,9 +108,18 @@ Pause before the first hop. Compare the unchanged view after four taps on the he
 
 Enable the mode and resume. Check the red pause button and the normal side bump. Capture a fatal bumper hit, a train, a missed landing and a log drifting out of play. Check the direction of travel, the two different river animations, the sound of each hit and the 1.2 s delay before Retry. Keep a finger down across the transition. Only a fresh tap should retry. Check a muted run, retry and restart, then close the app process and launch again. The original menu should return with the saved best and sound setting.
 
+Check the additions that come with it.
+
+1. Hop into the side of three moving vehicles. The fox loses an ear, the tail and the pack in that order and leaves red prints. Try a fourth. Start a new run and check that everything grew back.
+2. Lose on a road. Check the report against the visible score and vehicle. Open **Killcam** and compare the last hop with the original. The impact should come from the same side at the same spot. Leave it with a tap, Back and Home in separate trials.
+3. Tap **Drive it**. Hold and release across the whole screen and check that the foxes react. Let the 30 seconds run out. Lose in water and check that only **Killcam** is offered.
+4. Start again and look for the stain, chalk and cross at the place of the last death. Drown once and find a fin in the next river. Close the process, relaunch and enable the mode. Both should still be there. Turn the mode off and check that they disappear.
+5. Tap **Nine Lives** before the first hop. Lose a fox on the road and check that the traffic behind the body stops while the next fox starts at row 0. Pass between two parked vehicles. Drown a fox and land on it with the next one. Lose all nine, then check the switch after **Retry**.
+6. On an unfolded screen, turn the mode on before choosing **Co-op**. Land on your partner and check that they slide one tile. Shove them into traffic, drag the body to a bank and check that they get up. Lose both and check the result.
+
 ## Listen to the cues
 
-Render 14.2 seconds of the production stereo mixer without a device. This example needs FFmpeg.
+Render 16.6 seconds of the production stereo mixer without a device. This example needs FFmpeg.
 
 ```sh
 mkdir -p .state
@@ -118,6 +127,6 @@ cargo run --locked --release --example listen | \
   ffmpeg -f f32le -ar 48000 -ac 2 -i - .state/listen.wav
 ```
 
-The sample starts with a bump. Listen for takeoff, the record chime, wood, stone and grass landings, passing traffic, water, the drift tick and the double bell. A train passes before the three default impacts. At 9.0 seconds the four optional effects begin in order of traffic, train, missed landing and drift.
+The sample starts with a bump. Listen for takeoff, the record chime, wood, stone and grass landings, passing traffic, water, the drift tick and the double bell. A train passes before the three default impacts. At 9.0 seconds the four optional effects begin in order of traffic, train, missed landing and drift. A torn ear, a wet landing, a shove and a revival follow from 14.2 seconds.
 
 Compare the recording's first hop and warning onsets against the visible events using the audio and video timestamps. Check the quieter landing sounds under the engine and the bell over simultaneous hops. Inspect both channels for clipping. Pause and mute should leave silence, with no backlog of sounds after the countdown. The Android stream starts with two bursts of buffering and grows by one burst on an underrun. A one-burst test produced underruns on the emulator. Digital capture measures the mixed stream. Speaker latency and acoustic balance require a physical device.

@@ -149,7 +149,7 @@ fn reserve_both_ends_of_a_four_lane_crossing_before_a_player_leaves_grass() {
 
 #[test]
 fn first_loss_stops_the_team_on_contact_even_in_a_long_frame() {
-    for (miss, bloody, increment) in [(0, false, 1), (1, false, 800), (1, true, 37)] {
+    for (miss, bloody, increment) in [(0, false, 1), (1, false, 800)] {
         let mut s = coop();
         let seed = pair(&s).players[0].seed;
         s.game.bloody = bloody;
@@ -166,7 +166,7 @@ fn first_loss_stops_the_team_on_contact_even_in_a_long_frame() {
         both(&mut s);
         s.advance(HOP - 1);
         assert_eq!(pair(&s).stage, Running);
-        let impact = if bloody { BLOODY_MS } else { IMPACT_MS };
+        let impact = IMPACT_MS;
         for _ in 0..=impact / increment {
             s.advance(increment);
         }
@@ -275,4 +275,99 @@ fn staggered_hops_cross_generated_hazards_at_the_speed_cap_and_return_home() {
         }
     }
     assert!(peak >= 90);
+}
+
+/// Both on the bank before a two-row river with stones in even columns.
+fn feud() -> Session {
+    let mut s = coop();
+    for g in &mut s.duo.as_mut().unwrap().players {
+        g.bloody = true;
+        g.course.place_tracks(&[]);
+        g.course.place_stones(2);
+    }
+    s
+}
+
+#[test]
+fn landing_on_a_partner_shoves_them_one_tile_along() {
+    let mut s = feud();
+    move_one(&mut s, 0, Right);
+    assert_eq!(pair(&s).players.each_ref().map(|g| g.x), [4., 5.]);
+    move_one(&mut s, 0, Right);
+    s.advance(STEP);
+    assert_eq!(pair(&s).players.each_ref().map(|g| g.x), [5., 6.]);
+    // The rabbit gives as good as it gets.
+    move_one(&mut s, 1, Left);
+    s.advance(STEP);
+    assert_eq!(pair(&s).players.each_ref().map(|g| g.x), [4., 5.]);
+    // Without bloody mode they share the tile politely.
+    for g in &mut s.duo.as_mut().unwrap().players {
+        g.bloody = false;
+    }
+    move_one(&mut s, 0, Right);
+    assert_eq!(pair(&s).players.each_ref().map(|g| g.x), [5., 5.]);
+}
+
+/// Put the pair in one column and push the rabbit off the bank.
+fn drowned() -> Session {
+    let mut s = feud();
+    {
+        let [fox, rabbit] = &mut s.duo.as_mut().unwrap().players;
+        (fox.x, rabbit.x) = (3., 3.);
+        rabbit.y = 1.;
+    }
+    move_one(&mut s, 0, Up);
+    s.advance(HOP + BLOODY_MS);
+    s
+}
+
+#[test]
+fn a_shoved_partner_drowns_floats_and_is_revived_on_the_far_bank() {
+    let mut s = drowned();
+    let d = pair(&s);
+    assert_eq!(d.stage, Running);
+    assert_eq!(d.players[1].mode, Mode::Down(Cause::Water));
+    assert_eq!((d.players[1].x, d.players[1].y), (3., 2.));
+    assert_eq!(d.players[0].time, d.players[1].time);
+    // Column 3 has no stone. The body is the only thing to land on.
+    move_one(&mut s, 0, Up);
+    let d = pair(&s);
+    assert_eq!(d.players[0].mode, Mode::Play);
+    assert!(d.players[0].hauling);
+    let before = d.players[0].time;
+    let row = (3..9)
+        .find(|&r| d.players[0].course.lane(r).kind == crate::course::Kind::Bank)
+        .unwrap();
+    for _ in 2..row {
+        // Towing doubles the beat. An early tap does nothing.
+        move_one(&mut s, 0, Up);
+        s.advance(STEP);
+    }
+    let d = pair(&s);
+    assert!(d.players[0].time >= before + 2 * STEP);
+    let y = f64::from(row);
+    for g in &d.players {
+        assert_eq!((g.mode, g.y, g.score), (Mode::Play, y, row));
+        assert!(!g.hauling && g.course.wrecks().is_empty());
+    }
+    assert_eq!(d.team_score(), row);
+    move_one(&mut s, 1, Left);
+    assert_eq!(pair(&s).players[1].x, 2.);
+}
+
+#[test]
+fn pausing_keeps_the_dead_dead_and_losing_both_ends_the_run() {
+    let mut s = drowned();
+    s.handle(Event::Back);
+    s.handle(Event::Back);
+    s.advance(3000);
+    let d = pair(&s);
+    assert_eq!(d.stage, Running);
+    assert_eq!(d.players[0].mode, Mode::Play);
+    assert_eq!(d.players[1].mode, Mode::Down(Cause::Water));
+    s.duo.as_mut().unwrap().players[0].x = 5.;
+    move_one(&mut s, 0, Up);
+    assert_eq!(pair(&s).stage, Finishing);
+    s.advance(BLOODY_MS);
+    assert_eq!(pair(&s).stage, Finished);
 }

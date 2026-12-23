@@ -124,7 +124,13 @@ impl Canvas<'_> {
             self.stripe(y + 0.025, TIMBER_HEIGHT, 0.074, steel);
         }
     }
-    pub(super) fn world(&mut self, g: &Game, layout: Layout, partner: Option<&Game>) {
+    pub(super) fn world(
+        &mut self,
+        g: &Game,
+        layout: Layout,
+        partner: Option<&Game>,
+        crowd: &[&Game],
+    ) {
         let (first, last) = self.visible_rows(g);
         for row in first.max(0)..=last {
             let lane = g.course.lane(row);
@@ -133,6 +139,13 @@ impl Canvas<'_> {
                 Kind::Track => self.rails(y, lane.clock(g.time)),
                 Kind::Logs | Kind::Stones => self.current(g, row, lane),
                 _ => {}
+            }
+        }
+        if g.bloody {
+            self.fish(g, (first, last));
+            self.stains(g, (first, last));
+            for p in crowd.iter().copied().chain(partner) {
+                self.stains(p, (first, last));
             }
         }
         // Sort the rider with the supporting lane. A nearer van can mask
@@ -146,7 +159,13 @@ impl Canvas<'_> {
         if partner.is_some_and(|p| p.y > g.y) {
             riders.swap(0, 1);
         }
-        let riders = riders.into_iter().flatten();
+        // Behind the wheel the courier is not on the course. Its foxes are.
+        let riders: Vec<(&Game, Option<&Game>)> = if crowd.is_empty() {
+            riders.into_iter().flatten().collect()
+        } else {
+            crowd.iter().map(|&p| (p, None)).collect()
+        };
+        let riders = riders.iter().copied();
         let impact = |p: &Game| matches!(p.mode, Mode::Impact(..) | Mode::Result(_));
         let splash = |p: &Game| match p.mode {
             Mode::Impact(cause @ (Cause::Water | Cause::Drift), _) => Some(cause),
@@ -157,6 +176,15 @@ impl Canvas<'_> {
                 && let Mode::Impact(cause, _) | Mode::Result(cause) = p.mode
             {
                 self.spill(p, cause);
+            }
+        }
+        // Blood pools on the asphalt, under every wheel that follows.
+        if g.bloody {
+            self.pools(g, (first, last));
+        }
+        for (p, other) in riders.clone() {
+            if matches!(p.mode, Mode::Down(_)) {
+                self.pool(g, haunt::resting_place(p, other), 0);
             }
         }
         let mut far_riders = 0..0;
@@ -181,6 +209,9 @@ impl Canvas<'_> {
                     }
                 }
             }
+            if g.bloody && lane.kind == Kind::Bank && row >= 0 {
+                self.crosses(g, row);
+            }
             // Spray can rise in front of the far bank. The floating
             // supports and everything nearer must occlude the splash.
             let here = riders.clone().filter(|(p, _)| row == p.y.round() as i32);
@@ -203,6 +234,9 @@ impl Canvas<'_> {
                     _ => {}
                 },
             );
+            if g.bloody && row >= 0 {
+                self.bodies(g, row);
+            }
             if partner.is_some()
                 && matches!(lane.kind, Kind::Road | Kind::Track)
                 && let Some(list) = &mut self.record
@@ -216,7 +250,9 @@ impl Canvas<'_> {
             }
             let start = self.record.as_ref().map_or(0, |list| list.cmds.len());
             for (p, other) in here {
-                if !impact(p) {
+                if matches!(p.mode, Mode::Down(_)) {
+                    self.body(p, haunt::resting_place(p, other), 0);
+                } else if !impact(p) {
                     self.courier(p, other);
                 }
             }

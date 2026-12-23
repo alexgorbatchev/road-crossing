@@ -1,3 +1,4 @@
+mod bloody;
 mod duo;
 use super::*;
 use crate::{
@@ -20,7 +21,9 @@ fn board(renderer: &mut Renderer) -> Canvas<'_> {
         height: 640.,
         camera: 0.,
         look_ahead: LOOK_AHEAD,
+        middle: 4.,
         time: 0,
+        crowded: false,
         record: None,
     }
 }
@@ -92,7 +95,7 @@ fn scrolling_preserves_the_painted_course_including_the_verges() {
         c.height = 780.;
         c.ratio = 2.;
         c.terrain(&g);
-        c.world(&g, PHONE, None);
+        c.world(&g, PHONE, None, &[]);
         c.surface
     };
     // Hold the clock fixed. This fraction of the ease moves the whole
@@ -979,7 +982,7 @@ fn water_landing_moves_rider_and_one_deck_together() {
                 c.ratio = 3.;
                 c.surface = Pixmap::new(1080, 1920).unwrap();
                 c.time = g.time;
-                c.world(g, PHONE, None);
+                c.world(g, PHONE, None, &[]);
                 c.surface
             };
             let a = draw(&rider);
@@ -1343,10 +1346,12 @@ fn recorded_band_render_matches_direct_canvas_bit_for_bit() {
             height: 640.,
             camera: g.camera(),
             look_ahead: LOOK_AHEAD,
+            middle: 4.,
+            crowded: false,
             time: g.time,
         };
         c.terrain(&g);
-        c.world(&g, layout, None);
+        c.world(&g, layout, None, &[]);
         c.hud(&g, layout);
         let dir = c.surface.take();
 

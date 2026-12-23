@@ -1,5 +1,6 @@
 //! Simulation time is measured in milliseconds of foreground play.
 use crate::course::*;
+pub use crate::settings::{Grave, Graves, Settings};
 use crate::sound::Cue;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -9,7 +10,7 @@ pub enum Direction {
     Left,
     Right,
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cause {
     Traffic,
     Water,
@@ -19,6 +20,9 @@ pub enum Cause {
 pub(crate) const IMPACT_MS: u64 = 500;
 pub(crate) const BLOODY_MS: u64 = 1200;
 impl Cause {
+    pub fn has_wheels(self) -> bool {
+        matches!(self, Self::Traffic | Self::Train)
+    }
     /// The sound and the debris use the same contact, bite or suction beat.
     pub(crate) fn burst_ms(self) -> u64 {
         match self {
@@ -38,6 +42,10 @@ pub enum Mode {
     Countdown(u64),
     Impact(Cause, u64),
     Result(Cause),
+    /// Nine Lives finished.
+    Delivered,
+    /// Lost in co-op, but the partner can still bring the body back.
+    Down(Cause),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,32 +82,36 @@ impl Hop {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Contact {
-    Side,
+    /// Survivable. Moving bodywork draws blood in bloody mode.
+    Side {
+        moving: bool,
+    },
     Fatal(Cause, f64),
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Settings {
-    pub best: i32,
-    pub muted: bool,
-}
-impl Settings {
-    pub fn load(s: &str) -> Self {
-        let mut words = s.split_whitespace();
-        let best = words
-            .next()
-            .and_then(|s| s.parse::<i32>().ok())
-            .unwrap_or_default()
-            .max(0);
-        Self {
-            best,
-            muted: words.next() == Some("off"),
-        }
-    }
-    pub fn save(self) -> String {
-        format!("{} {}\n", self.best, if self.muted { "off" } else { "on" })
+/// Nine Lives ends on the bank after the third level.
+pub const GOAL: i32 = 45;
+pub const LIVES: u8 = 9;
+/// Side bumps cost an ear, the tail and the pack, in that order.
+pub const WOUNDS: u8 = 3;
+const PRINTS: usize = 40;
+
+/// How far the pack flies, in tiles. The report quotes what the screen shows.
+pub(crate) fn pack_throw(cause: Cause, speed: f64) -> f64 {
+    match cause {
+        Cause::Traffic => 1.5 + 0.43 * speed.abs(),
+        Cause::Train => 4.8,
+        Cause::Water | Cause::Drift => 2.6,
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Print {
+    pub x: f64,
+    pub row: i32,
+    pub facing: Direction,
+}
+
+#[derive(Clone)]
 pub struct Game {
     pub course: Course,
     pub time: u64,
@@ -128,6 +140,21 @@ pub struct Game {
     camera_start: f64,
     camera_time: u64,
     pub(crate) seed: u64,
+    /// Foxes left in Nine Lives, counting the one in play.
+    pub lives: Option<u8>,
+    pub(crate) wounds: u8,
+    pub(crate) wounded_at: u64,
+    pub(crate) prints: Vec<Print>,
+    /// Graves from before this run.
+    pub(crate) haunts: Graves,
+    /// Standing on a floating body instead of the log beside it.
+    perched: bool,
+    /// Dragging a partner. Every hop takes twice as long.
+    pub(crate) hauling: bool,
+    /// The row a co-op partner has to be dragged out of.
+    pub(crate) fell_at: i32,
+    /// The end of the latest hop that got anywhere.
+    landed_at: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,8 +166,12 @@ pub(crate) struct WaterLanding {
 
 impl Game {
     pub fn new(seed: u64, settings: Settings) -> Self {
+        Self::on_course(seed, settings, Course::new(seed), Role::Solo)
+    }
+    pub(crate) fn on_course(seed: u64, settings: Settings, course: Course, role: Role) -> Self {
         Self {
-            course: Course::new(seed),
+            camera_start: course.focus() as f64,
+            course,
             time: 0,
             x: 4.,
             y: 0.,
@@ -148,7 +179,7 @@ impl Game {
             initial_best: settings.best,
             settings,
             bloody: false,
-            role: Role::Solo,
+            role,
             wait_until: 0,
             impact_speed: 0.,
             mode: Mode::Play,
@@ -164,9 +195,17 @@ impl Game {
             stumble_at: None,
             ready: 0,
             queued: None,
-            camera_start: 0.,
             camera_time: 0,
             seed,
+            lives: None,
+            wounds: 0,
+            wounded_at: 0,
+            prints: vec![],
+            haunts: settings.graves,
+            perched: false,
+            hauling: false,
+            fell_at: 0,
+            landed_at: None,
         }
     }
     pub fn retry(&mut self) {
@@ -174,8 +213,90 @@ impl Game {
         let seed = seeds.next_u32() as u64 | (seeds.next_u32() as u64) << 32;
         *self = Self {
             bloody: self.bloody,
+            lives: self.lives.map(|_| LIVES),
             ..Self::new(seed, self.settings)
         }
+    }
+    pub fn toggle_nine_lives(&mut self) {
+        if self.bloody && !self.started {
+            self.lives = if self.lives.is_none() {
+                Some(LIVES)
+            } else {
+                None
+            };
+        }
+    }
+    pub(crate) fn foxes_used(&self) -> u8 {
+        self.lives.map_or(0, |left| LIVES + 1 - left)
+    }
+    pub(crate) fn grounded(&self) -> bool {
+        self.mode == Mode::Play && self.hop.is_none()
+    }
+    pub(crate) fn landed_now(&self) -> bool {
+        self.grounded() && self.landed_at == Some(self.time)
+    }
+    fn recovery(&self) -> u64 {
+        if self.hauling {
+            2 * STEP - HOP
+        } else {
+            STEP - HOP
+        }
+    }
+    pub(crate) fn wound_age(&self) -> Option<u64> {
+        (self.wounds > 0).then(|| self.time - self.wounded_at)
+    }
+    /// Back to the start of the same course, with the clock still running.
+    fn send_next_fox(&mut self, left: u8) {
+        self.lives = Some(left);
+        self.mode = Mode::Play;
+        self.x = 4.;
+        self.y = 0.;
+        self.facing = Direction::Up;
+        self.wounds = 0;
+        self.ready = self.time;
+        self.water_landing = None;
+        self.bump_until = 0;
+        self.course.prepare(0);
+        self.camera_start = 0.;
+        self.camera_time = self.time;
+        self.cues.push(Cue::Start);
+    }
+    fn finish_impact(&mut self, cause: Cause) {
+        self.mode = match (self.role, self.lives) {
+            (Role::Fox | Role::Rabbit, _) if self.bloody => Mode::Down(cause),
+            (Role::Solo, Some(left)) if left > 1 => {
+                self.send_next_fox(left - 1);
+                return;
+            }
+            _ => Mode::Result(cause),
+        };
+    }
+    /// Knock a standing character one tile, ready or not.
+    pub(crate) fn shove(&mut self, dir: Direction, by: &Game) {
+        if !self.grounded() {
+            return;
+        }
+        self.queued = None;
+        self.ready = self.time;
+        self.command_with(dir, Some(by));
+        self.cues.push(Cue::Shove);
+    }
+    /// Stand up again beside the partner who made it to the bank.
+    pub(crate) fn revive(&mut self, by: &Game) {
+        self.mode = Mode::Play;
+        self.x = by.x;
+        self.y = by.y;
+        self.facing = by.facing;
+        self.ready = self.time;
+        self.water_landing = None;
+        self.perched = false;
+        self.bump_until = 0;
+        let row = by.y as i32;
+        self.course.prepare(by.course.focus());
+        if row > self.score {
+            self.score = row;
+        }
+        self.cues.push(Cue::Revive);
     }
     pub fn pause(&mut self) {
         if matches!(self.mode, Mode::Play | Mode::Countdown(_)) {
@@ -224,7 +345,7 @@ impl Game {
     }
     pub fn squash(&self) -> f64 {
         if self.hop.is_none() && self.ready > self.time {
-            (self.ready - self.time) as f64 / (STEP - HOP) as f64
+            ((self.ready - self.time) as f64 / (STEP - HOP) as f64).min(1.)
         } else {
             0.
         }
@@ -279,7 +400,8 @@ impl Game {
         self.started = true;
         self.facing = dir;
         self.edge = 0;
-        self.ready = self.time + STEP;
+        self.perched = false;
+        self.ready = self.time + HOP + self.recovery();
         self.cues.push(if self.role == Role::Rabbit {
             Cue::RabbitHop
         } else {
@@ -318,6 +440,15 @@ impl Game {
         // A mid-hop hit can belong to either lane, even the one further
         // away from the courier's centre. Retain the actual collider's motion.
         self.impact_speed = speed;
+        if self.role == Role::Solo {
+            let row = self.fallen_row();
+            if self.lives.is_some() {
+                self.course.leave_body(row, self.x, self.time);
+            } else {
+                self.settings.bury(row, self.x, cause);
+            }
+        }
+        self.perched = false;
         let (duration, cue) = if self.bloody {
             (BLOODY_MS, Cue::Gore(cause))
         } else {
@@ -327,13 +458,26 @@ impl Game {
         self.cues.clear();
         self.cues.push(cue);
     }
+    /// A bumper can catch a hop closer to the bank than to its own lane.
+    pub(crate) fn fallen_row(&self) -> i32 {
+        let near = self.y.round() as i32;
+        let far = self.y.floor() as i32 + self.y.ceil() as i32 - near;
+        if self.course.lane(near).kind == Kind::Bank {
+            far
+        } else {
+            near
+        }
+    }
     fn touchdown(&mut self) {
         let row = self.y as i32;
         let lane = self.course.lane(row);
         if matches!(lane.kind, Kind::Logs | Kind::Stones) {
             if !lane.supports(self.time, self.x) {
-                self.lose(Cause::Water, lane.speed);
-                return;
+                if !self.course.floats(row, self.x) {
+                    self.lose(Cause::Water, lane.speed);
+                    return;
+                }
+                self.perched = true;
             }
             self.water_landing = Some(WaterLanding {
                 row,
@@ -342,10 +486,21 @@ impl Game {
             });
         }
         self.cues.push(match lane.kind {
+            _ if self.perched => Cue::Squelch,
             Kind::Logs => Cue::Wood,
             Kind::Stones => Cue::Click,
             _ => Cue::Step,
         });
+        if self.wounds > 0 && matches!(lane.kind, Kind::Bank | Kind::Road | Kind::Track) {
+            if self.prints.len() == PRINTS {
+                self.prints.remove(0);
+            }
+            self.prints.push(Print {
+                x: self.x,
+                row,
+                facing: self.facing,
+            });
+        }
         // Allow a one-row dodge without scrolling. A longer retreat
         // keeps the next landing visible, even in the leftmost column.
         let focus = self.course.focus().clamp(row, row + 1);
@@ -359,13 +514,21 @@ impl Game {
             if self.score % 15 == 0 {
                 self.level_until = self.time + 950
             }
-            if self.role == Role::Solo && self.score > self.settings.best {
+            if self.role == Role::Solo && self.lives.is_none() && self.score > self.settings.best {
                 if self.settings.best == self.initial_best {
                     self.record_until = self.time + 1000;
                     self.cues.push(Cue::Best)
                 }
                 self.settings.best = self.score;
             }
+        }
+        if self.lives.is_some() && row >= GOAL {
+            let used = self.foxes_used();
+            if self.settings.fewest == 0 || used < self.settings.fewest {
+                self.settings.fewest = used;
+            }
+            self.queued = None;
+            self.mode = Mode::Delivered;
         }
     }
     pub(crate) fn warning_rows(&self) -> std::ops::RangeInclusive<i32> {
@@ -385,7 +548,7 @@ impl Game {
             }
         }
         let lane = self.course.lane(self.y as i32);
-        let edge = if self.hop.is_some() || lane.kind != Kind::Logs {
+        let edge = if self.hop.is_some() || self.perched || lane.kind != Kind::Logs {
             0
         } else if lane.speed > 0. && self.x >= RIGHT - 1. {
             1
@@ -416,8 +579,12 @@ impl Game {
             if entering && self.stumble_at.is_some() {
                 continue;
             }
-            let dx = lane.speed * dt as f64 / 1000.;
-            lane.visit(self.time, -2., 10., |b| {
+            lane.visit_moving(self.time, -2., 10., |b, speed| {
+                let parked = speed == 0.;
+                if parked && (self.hop.is_none() || self.stumble_at.is_some()) {
+                    return;
+                }
+                let dx = speed * dt as f64 / 1000.;
                 let start = (self.x - b.x, self.y - row as f64);
                 let end = (x - b.x - dx, y - row as f64);
                 let half = (b.len / 2. + 0.25, depth);
@@ -428,14 +595,16 @@ impl Game {
                 // already overlapping along the road is a side bump. A bumper
                 // arriving at the same instant wins, even in the other lane.
                 let along = start.0 + (end.0 - start.0) * t;
-                let contact = if entering && lane.kind == Kind::Road && along.abs() < half.0 - 1e-10
+                let contact = if parked
+                    || (entering && lane.kind == Kind::Road && along.abs() < half.0 - 1e-10)
                 {
-                    Contact::Side
+                    Contact::Side { moving: !parked }
                 } else {
-                    Contact::Fatal(cause, lane.speed)
+                    Contact::Fatal(cause, speed)
                 };
                 if first.is_none_or(|(old, kind)| {
-                    t < old - 1e-10 || ((t - old).abs() < 1e-10 && kind == Contact::Side)
+                    t < old - 1e-10
+                        || ((t - old).abs() < 1e-10 && matches!(kind, Contact::Side { .. }))
                 }) {
                     first = Some((t, contact))
                 }
@@ -452,11 +621,16 @@ impl Game {
                 Mode::Play => {}
                 Mode::Impact(cause, left) => {
                     self.time += ms.min(left);
-                    self.mode = if ms >= left {
-                        Mode::Result(cause)
-                    } else {
-                        Mode::Impact(cause, left - ms)
-                    };
+                    if ms < left {
+                        self.mode = Mode::Impact(cause, left - ms);
+                        break;
+                    }
+                    self.finish_impact(cause);
+                    ms -= left;
+                    continue;
+                }
+                Mode::Down(_) => {
+                    self.time += ms;
                     break;
                 }
                 Mode::Countdown(left) => {
@@ -481,7 +655,7 @@ impl Game {
                 h.position(before + dt, self.stumble_at)
             } else {
                 let lane = self.course.lane(self.y as i32);
-                let speed = if lane.kind == Kind::Logs {
+                let speed = if lane.kind == Kind::Logs && !self.perched {
                     lane.speed
                 } else {
                     0.
@@ -506,9 +680,14 @@ impl Game {
                 self.time += elapsed;
                 ms -= elapsed;
                 match contact {
-                    Contact::Side => {
+                    Contact::Side { moving } => {
                         self.stumble_at = Some(self.time);
                         self.cues.push(Cue::Bump);
+                        if self.bloody && moving && self.wounds < WOUNDS {
+                            self.wounds += 1;
+                            self.wounded_at = self.time;
+                            self.cues.push(Cue::Rip);
+                        }
                         self.warn(before);
                     }
                     Contact::Fatal(cause, speed) => self.lose(cause, speed),
@@ -524,6 +703,9 @@ impl Game {
             ms -= dt;
             if self.hop.is_some_and(|h| h.start + HOP == self.time) {
                 self.hop = None;
+                if self.stumble_at.is_none() {
+                    self.landed_at = Some(self.time);
+                }
                 self.touchdown();
             }
             if self.mode == Mode::Play {

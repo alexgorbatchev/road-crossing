@@ -123,7 +123,8 @@ fn best_is_once_per_run_and_ties_do_not_announce() {
         Settings::load(&g.settings.save()),
         Settings {
             best: 2,
-            muted: true
+            muted: true,
+            ..Settings::default()
         }
     );
     assert_eq!(Settings::load(""), Settings::default());
@@ -141,3 +142,5 @@ fn swept_contact_detects_pass_through_but_not_edges_or_point_tangency() {
     assert_eq!(sweep((1.55, 0.), (1.54, 0.), truck), Some(0.));
     assert_eq!(sweep((0., 2.), (2., 0.), (1., 1.)), None);
 }
+
+mod bloody;

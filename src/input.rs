@@ -1,6 +1,8 @@
 //! Touch ownership and layout share logical Android dp coordinates.
 use crate::course::Random;
 use crate::game::{Direction, Game, Mode};
+use crate::hunt::Hunt;
+use crate::replay::{Replay, Tape};
 mod duo;
 pub use duo::{Duo, DuoMode, DuoStage};
 
@@ -46,6 +48,10 @@ pub struct Session {
     pub duo: Option<Box<Duo>>,
     gesture: Gesture,
     duo_seeds: Random,
+    /// The last few seconds of a bloody solo run, ready to play back.
+    tape: Tape,
+    pub replay: Option<Box<Replay>>,
+    pub hunt: Option<Box<Hunt>>,
 }
 impl Session {
     pub fn new(game: Game) -> Self {
@@ -59,6 +65,9 @@ impl Session {
             active: true,
             duo: Option::None,
             gesture: Gesture::default(),
+            tape: Tape::default(),
+            replay: Option::None,
+            hunt: Option::None,
         }
     }
 
@@ -69,6 +78,10 @@ impl Session {
         self.layout.w = w;
         self.layout.h = h;
         self.gesture.clear();
+        if let Some(hunt) = &mut self.hunt {
+            hunt.pause();
+            return;
+        }
         if let Some(duo) = &mut self.duo {
             duo.interrupt();
         } else if self.game.mode == Mode::Choose && !self.layout.supports_duo() {
@@ -88,7 +101,22 @@ impl Session {
             }
             return;
         }
+        if let Some(hunt) = &mut self.hunt {
+            hunt.advance(ms);
+            self.game.settings.kills = self.game.settings.kills.max(hunt.kills);
+            return;
+        }
+        if let Some(replay) = &mut self.replay {
+            if !replay.advance(ms) {
+                self.replay = Option::None;
+                self.gesture.clear();
+            }
+            return;
+        }
         let mode = self.game.mode;
+        if self.game.bloody {
+            self.tape.record(&self.game);
+        }
         self.game.advance(ms);
         if std::mem::discriminant(&mode) != std::mem::discriminant(&self.game.mode) {
             self.gesture.clear()
@@ -96,12 +124,18 @@ impl Session {
     }
     pub fn can_leave(&self) -> bool {
         self.duo.is_none()
-            && (matches!(self.game.mode, Mode::Result(_))
+            && self.hunt.is_none()
+            && self.replay.is_none()
+            && (matches!(self.game.mode, Mode::Result(_) | Mode::Delivered)
                 || (!self.game.started && self.game.mode == Mode::Play))
     }
     pub fn animate(&self) -> bool {
+        if let Some(hunt) = &self.hunt {
+            return self.active && hunt.running();
+        }
         self.active
             && match &self.duo {
+                _ if self.replay.is_some() => true,
                 Some(duo) => self.layout.supports_duo() && duo.animate(),
                 Option::None => matches!(
                     self.game.mode,
@@ -111,6 +145,72 @@ impl Session {
     }
     pub fn split_screen(&self) -> bool {
         self.layout.supports_duo() && self.duo.as_ref().is_some_and(|d| d.mode == DuoMode::Race)
+    }
+    /// The board on screen outside two-player modes.
+    pub fn solo_view(&self) -> &Game {
+        match (&self.hunt, &self.replay) {
+            (Some(hunt), _) => &hunt.stage,
+            (_, Some(replay)) => replay.game(),
+            _ => &self.game,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn tape(&self) -> &Tape {
+        &self.tape
+    }
+    fn restart(&mut self) {
+        self.tape.clear();
+        self.game.retry();
+    }
+    fn hunt_touch(&mut self, t: Touch) {
+        let Some(hunt) = &mut self.hunt else {
+            return;
+        };
+        let target = if hunt.running() {
+            if self.layout.pause().contains(t.x, t.y) {
+                Pause
+            } else {
+                Throttle
+            }
+        } else if hunt.over() {
+            self.layout.menu_action([None, Drive, Leave], t.x, t.y)
+        } else {
+            self.layout.menu_action([Resume, Sound, Leave], t.x, t.y)
+        };
+        // The pedal is down for as long as its own finger is.
+        if hunt.running() && t.phase == Phase::Down && target == Throttle {
+            hunt.throttle = true;
+        } else if matches!(t.phase, Phase::Cancel | Phase::Up) {
+            hunt.throttle = false;
+        }
+        if t.phase == Phase::Additional {
+            return;
+        }
+        match self.gesture.touch(t, target) {
+            Pause => hunt.pause(),
+            Resume => hunt.resume(),
+            Sound => {
+                let muted = !self.game.settings.muted;
+                self.game.settings.muted = muted;
+                hunt.stage.settings.muted = muted;
+            }
+            Drive => self.drive(),
+            Leave => self.leave_hunt(),
+            _ => {}
+        }
+    }
+    fn leave_hunt(&mut self) {
+        self.hunt = Option::None;
+        self.gesture.clear();
+        self.restart();
+    }
+    fn drive(&mut self) {
+        let seed = self.duo_seeds.next_u32() as u64;
+        self.gesture.clear();
+        self.hunt = match &self.hunt {
+            Some(old) => Some(Box::new(old.again(seed))),
+            Option::None => Hunt::after(&self.game, seed).map(Box::new),
+        };
     }
     fn new_duo(&mut self, mode: DuoMode) {
         self.gesture.clear();
@@ -129,6 +229,15 @@ impl Session {
             (duo, Event::Focus(focused)) => {
                 self.gesture.clear();
                 self.active = focused;
+                if let Some(hunt) = &mut self.hunt {
+                    if !focused {
+                        hunt.pause();
+                    }
+                    return;
+                }
+                if !focused {
+                    self.replay = Option::None;
+                }
                 if let Some(duo) = duo {
                     if !focused {
                         duo.interrupt();
@@ -157,8 +266,27 @@ impl Session {
                     }
                 }
             }
+            (Option::None, Event::Touch(t)) if self.hunt.is_some() => self.hunt_touch(t),
+            (Option::None, Event::Touch(t)) if self.replay.is_some() => {
+                if self.gesture.touch(t, Skip) == Skip {
+                    self.replay = Option::None;
+                }
+            }
             (Option::None, Event::Back) => {
                 self.gesture.clear();
+                if self.replay.take().is_some() {
+                    return;
+                }
+                if let Some(hunt) = &mut self.hunt {
+                    if hunt.running() {
+                        hunt.pause();
+                    } else if hunt.over() {
+                        self.leave_hunt();
+                    } else {
+                        hunt.resume();
+                    }
+                    return;
+                }
                 match self.game.mode {
                     Mode::Choose => self.game.mode = Mode::Play,
                     Mode::Pause => self.game.resume(),
@@ -174,14 +302,32 @@ impl Session {
                 let g = &mut self.game;
                 let action = self.gesture.touch(t, self.layout.target(g, t.x, t.y));
                 match action {
-                    Move(dir) => g.command(dir),
-                    PauseHeader => g.bloody = !g.bloody,
+                    Move(dir) => {
+                        if g.bloody {
+                            self.tape.command(g, dir);
+                        }
+                        g.command(dir)
+                    }
+                    NineLives => g.toggle_nine_lives(),
+                    Killcam => {
+                        self.replay = self.tape.replay(g).map(Box::new);
+                        self.gesture.clear();
+                    }
+                    Drive => self.drive(),
+                    PauseHeader => {
+                        g.bloody = !g.bloody;
+                        // Only a run that began in this mode has bodies.
+                        if !g.bloody && !g.started {
+                            g.lives = Option::None;
+                        }
+                        self.tape.clear();
+                    }
                     Pause => g.pause(),
                     Resume => g.resume(),
                     Sound => g.settings.muted = !g.settings.muted,
                     Restart if g.started && g.mode != Mode::Confirm => g.mode = Mode::Confirm,
                     Cancel => g.mode = Mode::Pause,
-                    Retry | Restart => g.retry(),
+                    Retry | Restart => self.restart(),
                     TwoPlayers => g.mode = Mode::Choose,
                     Start(mode) => self.new_duo(mode),
                     Solo => g.mode = Mode::Play,
@@ -206,6 +352,11 @@ pub enum Action {
     Cancel,
     Sound,
     Retry,
+    NineLives,
+    Killcam,
+    Skip,
+    Drive,
+    Throttle,
     None,
 }
 use Action::*;
@@ -257,6 +408,23 @@ impl Layout {
         let u = self.w / 360.;
         Rect(216. * u, self.pause().1, 90. * u, 41. * u)
     }
+    /// Offered on the starting field once bloody mode is on.
+    pub fn nine_lives(self) -> Rect {
+        let u = self.w / 360.;
+        let pause = self.pause();
+        let top = pause.1 + pause.3.max(41. * u) + 8.;
+        // Two lines of text that grow with the width.
+        Rect(11. * u, top, 126. * u, (42. * u).max(48.))
+    }
+    /// The middle row of the report holds up to two controls.
+    pub fn report_buttons(self, drive: bool) -> [Rect; 2] {
+        let Rect(x, y, w, h) = self.button(1);
+        if !drive {
+            return [Rect(x, y, w, h), Rect(0., 0., 0., 0.)];
+        }
+        let half = (w - 8.) * 0.5;
+        [Rect(x, y, half, h), Rect(x + half + 8., y, half, h)]
+    }
     fn menu_action(self, actions: [Action; 3], x: f64, y: f64) -> Action {
         actions
             .into_iter()
@@ -272,6 +440,8 @@ impl Layout {
                 } else if !game.started && self.supports_duo() && self.two_players().contains(x, y)
                 {
                     TwoPlayers
+                } else if !game.started && game.bloody && self.nine_lives().contains(x, y) {
+                    NineLives
                 } else {
                     Move(Direction::Up)
                 }
@@ -280,7 +450,17 @@ impl Layout {
                 self.menu_action([Start(DuoMode::Coop), Start(DuoMode::Race), Solo], x, y)
             }
             Mode::Pause if self.menu_header().contains(x, y) => PauseHeader,
-            Mode::Pause | Mode::Confirm | Mode::Result(_) => {
+            Mode::Result(cause) if game.bloody => {
+                let [watch, drive] = self.report_buttons(cause.has_wheels());
+                if watch.contains(x, y) {
+                    Killcam
+                } else if drive.contains(x, y) {
+                    Drive
+                } else {
+                    self.menu_action([None, None, Retry], x, y)
+                }
+            }
+            Mode::Pause | Mode::Confirm | Mode::Result(_) | Mode::Delivered => {
                 let actions = match game.mode {
                     Mode::Confirm => [None, Cancel, Restart],
                     Mode::Pause => [Resume, Sound, Restart],
@@ -359,7 +539,8 @@ impl Gesture {
         }
         let tap = t.time.saturating_sub(origin.time) <= 250;
         match action {
-            Move(_) | Ready if !tap => None,
+            // An accidental hold must not end the replay or start a mode.
+            Move(_) | Ready | Skip if !tap => None,
             PauseHeader => {
                 self.header_taps = if tap { self.header_taps + 1 } else { 0 };
                 if self.header_taps == 5 {

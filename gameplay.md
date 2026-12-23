@@ -44,7 +44,7 @@ Award one team point for each row both players have reached safely at least once
 
 Before a player leaves grass, check that both players could reach the banks at either end of their crossings without getting more than six rows apart. If moving farther apart would break that limit, give a bump and show **Wait for Fox** or **Wait for Rabbit** for one second. Always let a player in traffic or on water move to safety.
 
-One shared life ends on the first fatal contact. Freeze the other player in place, let the impact finish and show the team score. **Try Again** returns both players to the ready screen on a fresh course.
+One shared life ends on the first fatal contact unless [bloody mode](#bloody-co-op) is on. Freeze the other player in place, let the impact finish and show the team score. **Try Again** returns both players to the ready screen on a fresh course.
 
 ### Race
 
@@ -144,7 +144,38 @@ When a run ends, stop accepting moves, clear pending input and play one short ef
 
 Tap the solo **Paused** heading five consecutive times to switch modes. Use the normal tap thresholds. A different touch, cancelled gesture, swipe, long press, focus change or leaving the pause screen breaks the sequence. The fifth tap turns the heading red and labels it **Bloody mode**. Five more taps on that heading turn it off. The pause button stays red during play. Keep this choice across retries and restarts of a run. Both racers inherit the solo setting. Start each new app process with the mode off.
 
-Keep movement, collisions, side bumps, scoring and the sound setting unchanged. On a fatal hit, freeze player input and score as usual. Give the animation 1.2 seconds before showing the result so the debris has time to fall. A bumper scatters the courier and pack. A train sends bones and sparks along the track. Missing a landing triggers a single bite, while drifting off a log attracts a school of fish. Synchronize the sound and spray at 65, 20, 250 and 340 ms respectively. Require a fresh touch on **Retry** in both modes.
+Keep movement, scoring and the sound setting unchanged. On a fatal hit, freeze player input and score as usual. Give the animation 1.2 seconds before showing the result so the debris has time to fall. A bumper scatters the courier and pack. A train sends bones and sparks along the track. Missing a landing triggers a single bite, while drifting off a log attracts a school of fish. Synchronize the sound and spray at 65, 20, 250 and 340 ms respectively. Require a fresh touch on every button of the result.
+
+The mode also unlocks everything below. None of it appears in the normal game.
+
+**Wounds.** Bouncing off the side of a moving vehicle costs a part. The first bump takes an ear, the second the tail and the third the pack. The part flies off, a bandage goes on and the paws leave red prints on dry ground. Wounds change only the drawing. A parked vehicle does no damage. Wounds heal on a new run.
+
+**Memorials.** Remember the row, column and cause of the last 64 solo deaths. Record them in the normal game too. In bloody mode, draw a dried stain on that tile, a chalk outline on a road or track and a cross on the bank before it. A wreath floats where the river won. Crosses stand between columns and never block a move.
+
+**The river.** Each solo drowning feeds the fish. Fins patrol every river, one per death up to five, and gather around a courier within two rows. After eight deaths, something with one eye keeps pace a tile behind the courier. It never changes the rules.
+
+**Coroner's report.** Replace the solo result with the score, the cause and speed of impact, how far the pack flew, how many of seven parts were recovered and the state of the parcel. Offer **Killcam** after any death and **Drive it** after a vehicle or train.
+
+**Killcam.** Replay the last two seconds at half speed with a closer camera and sound an octave down. Reproduce the recorded moves and the same impact exactly. A tap, Back or losing focus returns to the report.
+
+**Drive it.** Take the wheel of the vehicle that hit you for 30 seconds. Hold anywhere to accelerate and release to brake. Eight foxes wait at the roadside. They judge the gap by the same rules as a player and may freeze in the headlights. A fast approach keeps them on the grass, so slowing down lures them out. Count the hits and save the highest total.
+
+#### Nine Lives
+
+Before the first hop, tap **Nine Lives** under the score to turn it on. Nine foxes take turns on one course. Each starts at row 0 while the clock keeps running, so traffic never resets. Reach the bank at row 45 with as few foxes as possible. Save the lowest count separately from the solo best. Nine Lives adds no memorials.
+
+The dead stay where they fell and help the next fox.
+
+- A body on a road stops the traffic behind it. Vehicles ease into a queue with gaps of 1.6 tiles, so there is always room to pass between them. The vehicle that caused the crash and those ahead drive on. Only the first body in a lane holds up traffic. Trains never stop.
+- A body in a river snags at the nearest column and holds still. Land on it as you would on a stepping stone.
+
+**Retry** draws a new course and stays in Nine Lives. Tap the switch again to leave it.
+
+#### Bloody Co-op
+
+Turn the mode on in Solo, then choose **Co-op**. Landing on your partner's tile shoves them one tile onward in the direction of the hop, even into traffic. A tree, a rock or the edge of the course blocks the shove.
+
+The first death no longer ends the run. The body stays where it fell. Land on it to pick it up. Hops take twice as long with a body in tow. Reach a bank level with that row or farther on and your partner gets up again. The run ends when both players are down.
 
 ## Pause, interruptions and sound
 
@@ -164,6 +195,7 @@ Use original sounds. The recorded mix does not isolate individual effects. Start
 | Drifting toward the edge | One warning tick on entering the outer tile. Rearm after leaving it. | Outward arrow |
 | Train | Bell at warning onset and 0.5 s later. Rumble from entry through tail clearance. | Red rails, signal and arrow |
 | First new best of the run | One short chime at the scoring landing | Best value highlights |
+| Lost part or shove in bloody mode | A wet tear or a dull thud on contact | The part flies off or the partner slides one tile |
 | Loss | One splash, thud or train impact immediately on loss | Hazard-specific effect and result |
 
 Give loss and warnings priority over movement and engine sounds. Stop loops on pause or loss. Resume only sounds that still apply, without replaying past cues. Muting silences all game audio immediately.

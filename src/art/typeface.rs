@@ -48,6 +48,24 @@ static FONT: LazyLock<Font> = LazyLock::new(|| {
 });
 
 impl Canvas<'_> {
+    /// Width of a line at a given cap height, before any fitting.
+    fn measure(height: f64, s: &str) -> f64 {
+        let spacing = FONT.cap * 0.033;
+        let units: f64 = s
+            .bytes()
+            .map(|b| FONT.glyphs[(b - 32) as usize].advance + spacing)
+            .sum();
+        (units - spacing) * height / FONT.cap
+    }
+    /// A label and its value at opposite ends of one line.
+    pub(super) fn entry(&mut self, (left, right): Point, y: f64, height: f64, text: [&str; 2]) {
+        let [name, value] = text;
+        let width = right - left;
+        let a = Self::measure(height, name);
+        self.label(left + a * 0.5, y, height, width, name, 0x6d6a78);
+        let b = Self::measure(height, value).min(width - a - 8.);
+        self.label(right - b * 0.5, y, height, b, value, INK);
+    }
     pub(super) fn label(&mut self, x: f64, y: f64, height: f64, width: f64, s: &str, color: Color) {
         let glyphs = s.bytes().map(|b| &FONT.glyphs[(b - 32) as usize]);
         let spacing = FONT.cap * 0.033;

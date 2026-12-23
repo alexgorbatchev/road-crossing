@@ -87,8 +87,9 @@ impl Canvas<'_> {
             });
             self.polygon(&pts, color, if hit.water() { 184 } else { 255 });
         }
-        if !hit.water() {
-            let length = (g.impact_speed * SPAN * hit.burst).clamp(-94., 94.);
+        let length = (g.impact_speed * SPAN * hit.burst).clamp(-94., 94.);
+        // Shorter skids would bunch up into a comb.
+        if !hit.water() && length.abs() > 30. {
             for side in [-1., 1.] {
                 for i in 0..7 {
                     let dx = length * i as f64 / 7.;
@@ -125,7 +126,7 @@ impl Canvas<'_> {
         // Pull the action out of busy traffic without zooming or moving
         // the ground. The HUD is composed after the entire scene.
         let shade = (hit.age / 0.10).min(1.) * ((1.2 - hit.age) / 0.2).clamp(0., 1.);
-        if shade > 0. {
+        if shade > 0. && !self.crowded {
             self.dim(0., self.height, (shade * 81.) as u8);
         }
         if hit.water() {

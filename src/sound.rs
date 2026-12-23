@@ -14,6 +14,12 @@ pub enum Cue {
     Count,
     Start,
     RabbitHop,
+    /// A body part comes loose in a side bump.
+    Rip,
+    /// Landing on a floating body.
+    Squelch,
+    Shove,
+    Revive,
 }
 
 use crate::{
@@ -28,7 +34,7 @@ use std::sync::{
 };
 pub const RATE: usize = 48000;
 use Cue::*;
-const CUES: [Cue; 18] = [
+const CUES: [Cue; 22] = [
     Hop,
     Bump,
     Step,
@@ -47,6 +53,10 @@ const CUES: [Cue; 18] = [
     Count,
     Start,
     RabbitHop,
+    Rip,
+    Squelch,
+    Shove,
+    Revive,
 ];
 
 impl Cue {
@@ -70,7 +80,14 @@ impl Cue {
             Count => 15,
             Start => 16,
             RabbitHop => 17,
+            Rip => 18,
+            Squelch => 19,
+            Shove => 20,
+            Revive => 21,
         }
+    }
+    pub(crate) fn is_gore(self) -> bool {
+        matches!(self, Gore(_))
     }
     pub fn mask(self) -> u32 {
         1 << self.index()
@@ -90,6 +107,14 @@ fn pluck(t: f32, hz: f32, decay: f32) -> f32 {
         return 0.;
     }
     (t * 600.).min(1.) * (-t * decay).exp() * (sine(t * hz) + 0.25 * sine(t * hz * 2.01))
+}
+
+/// A short wet pop with a bent pitch.
+fn squish(d: f32, hz: f32, sweep: f32, low: f32) -> f32 {
+    if d < 0. {
+        return 0.;
+    }
+    (sine(hz * d + sweep * d * d) + low) * (d * 500.).min(1.) * (-31. * d).exp()
 }
 
 fn spatter(cause: Cause, t: f32, white: f32, low: f32, bass: f32) -> f32 {
@@ -170,6 +195,10 @@ fn synth(cue: Cue) -> Vec<f32> {
         Count => 145,
         Start => 370,
         RabbitHop => 108,
+        Rip => 290,
+        Squelch => 210,
+        Shove => 170,
+        Revive => 460,
         _ => [122, 88, 77, 126, 92, 470, 157, 480, 330, 480, 470][cue.index()],
     };
     let length = ms * RATE / 1000;
@@ -197,6 +226,31 @@ fn synth(cue: Cue) -> Vec<f32> {
                     let phase = 588. * t + 2085. * t * t;
                     0.24 * (sine(phase) + 0.13 * sine(phase * 2.)) * (-21. * t).exp()
                         + 0.045 * low * (-85. * t).exp()
+                }
+                Rip => {
+                    // Cloth, then something that isn't cloth.
+                    let tear = (0.31 * white + 0.42 * low)
+                        * (0.62 + 0.38 * sine(74. * t + 210. * t * t))
+                        * (-15. * t).exp();
+                    tear + 0.23 * squish(t - 0.075, 250., -920., low)
+                        + 0.13 * squish(t - 0.16, 390., 1250., low)
+                }
+                Squelch => {
+                    0.33 * squish(t, 142., 1130., low)
+                        + 0.21 * squish(t - 0.052, 325., -1420., low)
+                        + 0.45 * bass * (-28. * t).exp()
+                }
+                Shove => {
+                    let grunt = 118. * t - 175. * t * t;
+                    0.33 * (sine(grunt) + 0.31 * sine(grunt * 2.)) * (-19. * t).exp()
+                        + 0.29 * low * (-34. * t).exp()
+                }
+                Revive => {
+                    // Two paddles and a heartbeat that decides to stay.
+                    0.38 * white * (-210. * t).exp()
+                        + 0.2 * pluck(t, 659.25, 15.)
+                        + 0.19 * pluck(t - 0.1, 880., 13.)
+                        + 0.18 * pluck(t - 0.2, 1318.51, 11.)
                 }
                 Bump => 0.14 * pluck(t, 127., 44.) + 0.05 * low * (-80. * t).exp(),
                 Step => {
@@ -319,6 +373,8 @@ impl Bed {
 
 const SILENCE: u32 = 1 << 31;
 const RESET: u32 = 1 << 30;
+/// Play at half speed, an octave down. Holds until the next submission.
+const SLOW: u32 = 1 << 29;
 #[derive(Default)]
 pub struct Bus {
     commands: AtomicU32,
@@ -333,19 +389,19 @@ impl Bus {
             self.silence();
             return;
         }
-        self.send(Bed::at(g), &g.cues);
+        self.send(Bed::at(g), &g.cues, false);
     }
-    fn send(&self, bed: Bed, cues: &[Cue]) {
+    fn send(&self, bed: Bed, cues: &[Cue], slow: bool) {
         self.bed.store(bed.packed(), Ordering::Relaxed);
         let bits = cues.iter().fold(0, |bits, c| bits | c.mask());
         self.commands
             .try_update(Ordering::Release, Ordering::Relaxed, |old| {
-                Some((old & !SILENCE) | bits)
+                Some((old & !(SILENCE | SLOW)) | bits | if slow { SLOW } else { 0 })
             })
             .ok();
     }
     pub fn read(&self, m: &mut Mixer, out: &mut [f32]) {
-        let bits = self.commands.fetch_and(SILENCE, Ordering::Acquire);
+        let bits = self.commands.fetch_and(SILENCE | SLOW, Ordering::Acquire);
         if bits & RESET != 0 {
             m.reset()
         }
@@ -353,6 +409,7 @@ impl Bus {
             out.fill(0.);
             return;
         }
+        m.slow_motion = bits & SLOW != 0;
         m.render(bits, Bed::unpack(self.bed.load(Ordering::Relaxed)), out)
     }
 }
@@ -363,6 +420,7 @@ impl Bus {
 pub struct Soundtrack {
     buses: [Bus; 2],
     split: AtomicBool,
+    slow: AtomicBool,
 }
 
 impl Soundtrack {
@@ -376,20 +434,46 @@ impl Soundtrack {
     pub fn publish(&self, session: &mut Session) -> bool {
         let enabled = session.animate() && !session.game.settings.muted;
         let split = session.duo.is_some();
-        if !enabled || split != self.split.load(Ordering::Relaxed) {
+        // Leaving a replay must not let its tail run on at full speed.
+        let slow = session.replay.is_some();
+        if !enabled
+            || split != self.split.load(Ordering::Relaxed)
+            || slow != self.slow.swap(slow, Ordering::Relaxed)
+        {
             self.silence();
         }
         if let Some(duo) = &mut session.duo {
             for (bus, game) in self.buses.iter().zip(&mut duo.players) {
                 if enabled {
                     match duo.stage {
-                        DuoStage::Countdown(_) => bus.send(Bed::default(), &game.cues),
+                        DuoStage::Countdown(_) => bus.send(Bed::default(), &game.cues, false),
                         DuoStage::Finishing if game.mode == Mode::Play => bus.silence(),
                         _ => bus.publish(game),
                     }
                 }
                 game.cues.clear();
             }
+        } else if let Some(hunt) = &mut session.hunt {
+            if enabled {
+                let gain = 0.25 + 0.75 * (hunt.speed / hunt.top_speed()) as f32;
+                let pan = hunt.pan() as f32;
+                let mut bed = Bed {
+                    left: gain * (1. - pan).sqrt(),
+                    right: gain * pan.sqrt(),
+                    ..Bed::default()
+                };
+                if hunt.train() {
+                    bed.rail = gain;
+                }
+                self.buses[0].send(bed, &hunt.stage.cues, false);
+            }
+            hunt.stage.cues.clear();
+        } else if let Some(replay) = &mut session.replay {
+            let game = replay.game_mut();
+            if enabled {
+                self.buses[0].send(Bed::at(game), &game.cues, true);
+            }
+            game.cues.clear();
         } else if enabled {
             self.buses[0].publish(&session.game);
         }
@@ -429,8 +513,11 @@ pub struct Mixer {
     noise: u32,
     slow: f32,
     fast: f32,
+    /// Half samples, so slow motion can stop between two of them.
     n: usize,
     duck: f32,
+    slow_motion: bool,
+    held: bool,
 }
 impl Default for Mixer {
     fn default() -> Self {
@@ -444,6 +531,8 @@ impl Default for Mixer {
             fast: 0.,
             n: 0,
             duck: 1.,
+            slow_motion: false,
+            held: false,
         }
     }
 }
@@ -465,18 +554,26 @@ impl Mixer {
             }
         }
         for frame in out.as_chunks_mut::<2>().0 {
+            // At half speed every other output falls between two samples.
+            let step = !self.slow_motion || self.held;
+            self.held = self.slow_motion && !self.held;
             let mut high = 0.;
             let mut low = 0.;
             let mut priority = false;
             for (i, (snd, pos)) in self.sounds.iter().zip(&mut self.cursors).enumerate() {
-                if let Some(&s) = snd.get(*pos) {
+                if let Some(&(mut s)) = snd.get(*pos) {
+                    if !step {
+                        // The position moves on the next output.
+                    } else if self.slow_motion {
+                        s = 0.5 * (s + snd.get(*pos + 1).copied().unwrap_or_default());
+                    }
                     if matches!(CUES[i], Tick | Bell | Loss(_) | Gore(_) | Count | Start) {
                         high += s;
                         priority |= *pos < RATE / 5
                     } else {
                         low += s
                     }
-                    *pos += 1;
+                    *pos += usize::from(step);
                 }
             }
             self.duck += if priority {
@@ -489,8 +586,8 @@ impl Mixer {
             ease(&mut self.bed.right, target.right);
             ease(&mut self.bed.rail, target.rail);
             ease(&mut self.bed.water, target.water);
-            let t = self.n as f32 / RATE as f32;
-            self.n = (self.n + 1) % RATE;
+            let t = self.n as f32 / (2 * RATE) as f32;
+            self.n = (self.n + if self.slow_motion { 1 } else { 2 }) % (2 * RATE);
             let white = noise(&mut self.noise);
             self.slow += 0.017 * (white - self.slow);
             self.fast += 0.23 * (white - self.fast);

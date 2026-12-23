@@ -1,6 +1,7 @@
 //! Two local players with independent gestures and collision state.
 //! Both lane generators and clocks start together in either mode.
 use super::{Action, Action::*, Gesture, Layout, Phase, Touch};
+use crate::course::Kind;
 use crate::game::{Direction, Game, Mode, Role};
 use crate::sound::Cue;
 
@@ -30,6 +31,9 @@ pub struct Duo {
     gestures: [Gesture; 2],
     accepting_pointers: bool,
 }
+
+/// Close enough to shove, or to grab a paw.
+const REACH: f64 = 0.6;
 
 impl Duo {
     pub(super) fn new(solo: &Game, seed: u64, mode: DuoMode) -> Self {
@@ -140,15 +144,22 @@ impl Duo {
         // a long frame, a player can't die after already winning the race.
         while self.stage == Running && ms > 0 {
             let coop = self.mode == DuoMode::Coop;
+            let feud = self.feud();
             let [left, right] = &mut self.players;
             left.advance_with(1, coop.then_some(right));
             right.advance_with(1, coop.then_some(left));
             ms -= 1;
-            let out = |g: &Game| matches!(g.mode, Mode::Impact(..) | Mode::Result(_));
-            if (coop && (out(left) || out(right)))
+            if feud {
+                Self::quarrel(left, right);
+                Self::rescue(left, right);
+                Self::rescue(right, left);
+            }
+            let out =
+                |g: &Game| matches!(g.mode, Mode::Impact(..) | Mode::Result(_) | Mode::Down(_));
+            if (coop && !feud && (out(left) || out(right)))
                 || (out(left) && out(right))
-                || (out(left) && right.score > left.score)
-                || (out(right) && left.score > right.score)
+                || (!coop && out(left) && right.score > left.score)
+                || (!coop && out(right) && left.score > right.score)
             {
                 self.transition(Finishing);
             }
@@ -166,6 +177,61 @@ impl Duo {
             {
                 self.transition(Finished);
             }
+        }
+    }
+
+    /// Bloody co-op: partners can shove each other, and bring back the dead.
+    pub fn feud(&self) -> bool {
+        self.mode == DuoMode::Coop && self.players[0].bloody
+    }
+
+    /// Landing on someone knocks them one tile further along.
+    fn quarrel(left: &mut Game, right: &mut Game) {
+        let collide = left.y == right.y && (left.x - right.x).abs() <= REACH;
+        if !collide {
+            return;
+        }
+        // On a simultaneous landing the fox is the one with the elbows.
+        if left.landed_now() {
+            right.shove(left.facing, left);
+        } else if right.landed_now() {
+            left.shove(right.facing, right);
+        }
+    }
+
+    fn rescue(fallen: &mut Game, partner: &mut Game) {
+        if !matches!(fallen.mode, Mode::Down(_)) {
+            return;
+        }
+        if partner.hauling {
+            if partner.takeoff().is_some() {
+                // The body no longer floats where it was picked up.
+                partner.course.clear_bodies();
+            }
+            (fallen.x, fallen.y) = (partner.x, partner.y);
+            let row = partner.y as i32;
+            if partner.grounded()
+                && row >= fallen.fell_at
+                && partner.course.lane(row).kind == Kind::Bank
+            {
+                partner.hauling = false;
+                partner.course.clear_bodies();
+                fallen.revive(partner);
+            }
+            return;
+        }
+        if partner.course.wrecks().is_empty() {
+            // Settle on the lane that did it, then give the partner
+            // something to land on if that lane is a river.
+            let row = fallen.fallen_row();
+            let body = partner.course.leave_body(row, fallen.x, u64::MAX);
+            fallen.fell_at = row;
+            fallen.x = body.x;
+            fallen.y = f64::from(row);
+        }
+        if partner.grounded() && partner.y == fallen.y && (partner.x - fallen.x).abs() <= REACH {
+            partner.hauling = true;
+            partner.cues.push(Cue::Squelch);
         }
     }
 
