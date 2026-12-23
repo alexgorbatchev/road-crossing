@@ -101,8 +101,12 @@ impl Canvas<'_> {
         self.button(l, 2, "RETRY", GOLD, Symbol::Restart);
     }
 
-    fn half_button(&mut self, r: Rect, text: &str, color: Color, unit: f64) {
-        let ink = if color == CHERRY { CREAM } else { INK };
+    pub(super) fn half_button(&mut self, r: Rect, text: &str, color: Color, unit: f64) {
+        let ink = if matches!(color, CHERRY | INK) {
+            CREAM
+        } else {
+            INK
+        };
         self.panel(r, 12., color);
         let Rect(x, y, w, h) = r;
         self.label(x + w * 0.5, y + h * 0.5, 13. * unit, w - 22., text, ink);

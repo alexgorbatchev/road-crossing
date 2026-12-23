@@ -1,5 +1,6 @@
 package dev.gpui.mobile;
 
+import android.annotation.TargetApi;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Rect;
@@ -9,12 +10,15 @@ import android.os.SystemClock;
 import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager.LayoutParams;
+
+import java.util.Collections;
 
 /** Preserve pointer IDs and the timestamps Android supplied, including
  * historical samples batched by the input dispatcher. */
 public final class CrossingActivity extends GpuiInputActivity {
-    private static native boolean event(int action, int pointer, float x, float y, long time, long age);
+    private static native void event(int action, int pointer, float x, float y, long time, long age);
 
     // The activity's own size can already be letterboxed and excludes
     // system bars. Use the full display to lift the portrait restriction
@@ -71,6 +75,20 @@ public final class CrossingActivity extends GpuiInputActivity {
             event(7, -1, top/density, bottom/density, SystemClock.uptimeMillis(), 0);
             return view.onApplyWindowInsets(insets);
         });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().getDecorView().addOnLayoutChangeListener(
+                    (view, l, t, r, b, ol, ot, or, ob) -> keepEdgeSwipes(view));
+        }
+    }
+
+    /** Hops start at the edges too. Android gives apps 200 dp of each side
+     * edge, so take the part under the player's thumbs. */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private void keepEdgeSwipes(View view) {
+        int height = Math.round(200 * getResources().getDisplayMetrics().density);
+        int top = Math.min(view.getHeight() * 3 / 5, Math.max(0, view.getHeight() - height));
+        view.setSystemGestureExclusionRects(Collections.singletonList(
+                new Rect(0, top, view.getWidth(), top + height)));
     }
 
     private void point(int action, int id, float x, float y, long time) {
@@ -103,7 +121,7 @@ public final class CrossingActivity extends GpuiInputActivity {
             }
         } else {
             int i = e.getActionIndex();
-            // 4..7 are lifecycle and inset messages in the native bridge.
+            // 5..7 are lifecycle and inset messages in the native bridge.
             if (action == MotionEvent.ACTION_POINTER_DOWN) action = 8;
             if (action == MotionEvent.ACTION_POINTER_UP) action = MotionEvent.ACTION_UP;
             point(action, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime());
@@ -111,18 +129,14 @@ public final class CrossingActivity extends GpuiInputActivity {
         return true;
     }
 
-    private boolean signal(int action) {
-        return event(action, -1, 0, 0, SystemClock.uptimeMillis(), 0);
+    private void signal(int action) {
+        event(action, -1, 0, 0, SystemClock.uptimeMillis(), 0);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
-        if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) onBackPressed();
-        return true;
-    }
-
-    @Override public void onBackPressed() {
-        if (signal(4)) moveTaskToBack(true);
+        // Swiping to hop triggers Back by accident. Every screen has its own
+        // way out, and the pause menu has Exit.
+        return e.getKeyCode() == KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(e);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

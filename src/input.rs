@@ -35,7 +35,6 @@ pub enum Phase {
 
 pub enum Event {
     Touch(Touch),
-    Back,
     Focus(bool),
     Insets(f64, f64),
     Update(gpui_mobile_updater::State),
@@ -55,6 +54,7 @@ pub struct Session {
     pub replay: Option<Box<Replay>>,
     pub hunt: Option<Box<Hunt>>,
     pub updates: Updates,
+    exit: bool,
 }
 impl Session {
     pub fn new(game: Game) -> Self {
@@ -72,6 +72,7 @@ impl Session {
             replay: Option::None,
             hunt: Option::None,
             updates: Updates::default(),
+            exit: false,
         }
     }
 
@@ -138,13 +139,9 @@ impl Session {
             && self.hunt.is_none()
             && self.replay.is_none()
     }
-    pub fn can_leave(&self) -> bool {
-        !self.updates.is_open()
-            && self.duo.is_none()
-            && self.hunt.is_none()
-            && self.replay.is_none()
-            && (matches!(self.game.mode, Mode::Result(_) | Mode::Delivered)
-                || (!self.game.started && self.game.mode == Mode::Play))
+    /// Whether the player asked to leave the game since the last call.
+    pub fn take_exit(&mut self) -> bool {
+        std::mem::take(&mut self.exit)
     }
     pub fn animate(&self) -> bool {
         if self.updates.is_open() {
@@ -288,15 +285,8 @@ impl Session {
                     _ => {}
                 }
             }
-            (_, Event::Back) if self.updates.is_open() => {
-                self.gesture.clear();
-                self.updates.leave();
-            }
-            (Some(duo), event) => {
-                let action = match event {
-                    Event::Touch(t) => duo.touch(self.layout, t),
-                    _ => duo.back(self.layout),
-                };
+            (Some(duo), Event::Touch(t)) => {
+                let action = duo.touch(self.layout, t);
                 if action == Solo {
                     self.duo = Option::None;
                     self.gesture.clear();
@@ -314,28 +304,6 @@ impl Session {
             (Option::None, Event::Touch(t)) if self.replay.is_some() => {
                 if self.gesture.touch(t, Skip) == Skip {
                     self.replay = Option::None;
-                }
-            }
-            (Option::None, Event::Back) => {
-                self.gesture.clear();
-                if self.replay.take().is_some() {
-                    return;
-                }
-                if let Some(hunt) = &mut self.hunt {
-                    if hunt.running() {
-                        hunt.pause();
-                    } else if hunt.over() {
-                        self.leave_hunt();
-                    } else {
-                        hunt.resume();
-                    }
-                    return;
-                }
-                match self.game.mode {
-                    Mode::Choose => self.game.mode = Mode::Play,
-                    Mode::Pause => self.game.resume(),
-                    Mode::Confirm => self.game.mode = Mode::Pause,
-                    _ => self.game.pause(),
                 }
             }
             (Option::None, Event::Touch(t)) => {
@@ -378,6 +346,7 @@ impl Session {
                     Sound => g.settings.muted = !g.settings.muted,
                     Restart if g.started && g.mode != Mode::Confirm => g.mode = Mode::Confirm,
                     Cancel => g.mode = Mode::Pause,
+                    Exit => self.exit = true,
                     Retry | Restart => self.restart(),
                     TwoPlayers => g.mode = Mode::Choose,
                     Start(mode) => self.new_duo(mode),
@@ -400,6 +369,7 @@ pub enum Action {
     PauseHeader,
     Resume,
     Restart,
+    Exit,
     Cancel,
     Sound,
     Retry,
@@ -417,6 +387,11 @@ use Action::*;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Rect(pub f64, pub f64, pub f64, pub f64);
 impl Rect {
+    fn halves(self) -> [Rect; 2] {
+        let Rect(x, y, w, h) = self;
+        let half = (w - 8.) * 0.5;
+        [Rect(x, y, half, h), Rect(x + half + 8., y, half, h)]
+    }
     fn contains(self, x: f64, y: f64) -> bool {
         x >= self.0 && x < self.0 + self.2 && y >= self.1 && y < self.1 + self.3
     }
@@ -499,12 +474,15 @@ impl Layout {
     }
     /// The middle row of the report holds up to two controls.
     pub fn report_buttons(self, drive: bool) -> [Rect; 2] {
-        let Rect(x, y, w, h) = self.button(1);
-        if !drive {
-            return [Rect(x, y, w, h), Rect(0., 0., 0., 0.)];
+        if drive {
+            self.button(1).halves()
+        } else {
+            [self.button(1), Rect(0., 0., 0., 0.)]
         }
-        let half = (w - 8.) * 0.5;
-        [Rect(x, y, half, h), Rect(x + half + 8., y, half, h)]
+    }
+    /// The third row of the solo pause menu.
+    pub fn restart_or_exit(self) -> [Rect; 2] {
+        self.pause_row(2).halves()
     }
     fn menu_action(self, actions: [Action; 3], x: f64, y: f64) -> Action {
         actions
@@ -531,11 +509,19 @@ impl Layout {
                 self.menu_action([Start(DuoMode::Coop), Start(DuoMode::Race), Solo], x, y)
             }
             Mode::Pause if self.pause_header().contains(x, y) => PauseHeader,
-            Mode::Pause => [Resume, Sound, Restart, OpenUpdate]
+            Mode::Pause => {
+                let [restart, exit] = self.restart_or_exit();
+                [
+                    (self.pause_row(0), Resume),
+                    (self.pause_row(1), Sound),
+                    (restart, Restart),
+                    (exit, Exit),
+                    (self.pause_row(3), OpenUpdate),
+                ]
                 .into_iter()
-                .enumerate()
-                .find_map(|(i, a)| self.pause_row(i).contains(x, y).then_some(a))
-                .unwrap_or(None),
+                .find_map(|(r, a)| r.contains(x, y).then_some(a))
+                .unwrap_or(None)
+            }
             Mode::Result(cause) if game.bloody => {
                 let [watch, drive] = self.report_buttons(cause.has_wheels());
                 if watch.contains(x, y) {
@@ -636,6 +622,50 @@ impl Gesture {
                 }
             }
             _ => action,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Session {
+    /// Tap whichever control pauses, resumes or steps back from this screen.
+    pub(crate) fn step_back(&mut self) {
+        let mut l = self.layout;
+        if self.split_screen() {
+            // Each racer has their own menu. Use the left one.
+            l.w *= 0.5;
+        }
+        let Rect(x, y, w, h) = if self.updates.is_open() {
+            l.button(2)
+        } else if let Some(duo) = &self.duo {
+            match duo.stage {
+                DuoStage::Paused if self.layout.supports_duo() => l.button(0),
+                DuoStage::Paused | DuoStage::Finished => l.button(2),
+                DuoStage::Confirm => l.button(1),
+                _ => l.pause(),
+            }
+        } else if let Some(hunt) = &self.hunt {
+            if hunt.running() {
+                l.pause()
+            } else {
+                l.button(if hunt.over() { 2 } else { 0 })
+            }
+        } else {
+            match self.game.mode {
+                Mode::Choose => l.button(2),
+                Mode::Pause => l.pause_row(0),
+                Mode::Confirm => l.button(1),
+                _ => l.pause(),
+            }
+        };
+        for phase in [Phase::Down, Phase::Up] {
+            self.handle(Event::Touch(Touch {
+                id: 0,
+                phase,
+                x: x + w * 0.5,
+                y: y + h * 0.5,
+                time: 0,
+            }));
         }
     }
 }

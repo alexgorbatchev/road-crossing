@@ -235,17 +235,6 @@ impl Duo {
         }
     }
 
-    pub(super) fn back(&mut self, layout: Layout) -> Action {
-        match self.stage {
-            Lobby | Finished => return Solo,
-            Paused if layout.supports_duo() => self.start_countdown(),
-            Paused => self.transition(Confirm),
-            Confirm => self.transition(Paused),
-            _ => self.interrupt(),
-        }
-        None
-    }
-
     fn target(&self, side: usize, l: Layout, x: f64, y: f64, unfolded: bool) -> Action {
         let actions = match self.stage {
             Confirm => [None, Cancel, Solo],

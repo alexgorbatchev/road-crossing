@@ -2941,6 +2941,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-mobile",
  "image",
+ "jni 0.22.4",
  "log",
  "ndk",
  "rayon-core",

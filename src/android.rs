@@ -5,6 +5,7 @@ use crate::{
     playback::{self, Playback},
     update::{Request, State},
 };
+use ::jni::{jni_sig, jni_str};
 use android_activity::AndroidApp;
 use gpui::{
     AppContext, Bounds, Context, IntoElement, Render, RenderImage, Styled, Window, canvas, point,
@@ -15,17 +16,13 @@ use gpui_mobile_updater::Updater;
 use std::{
     fs,
     path::PathBuf,
-    sync::{
-        Arc, LazyLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, LazyLock},
     time::{Duration, Instant, SystemTime},
 };
 
 struct Timed(Instant, Event);
 static INPUT: LazyLock<(async_channel::Sender<Timed>, async_channel::Receiver<Timed>)> =
     LazyLock::new(async_channel::unbounded);
-static EXIT: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
@@ -37,11 +34,9 @@ extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
     y: f32,
     time: i64,
     age: i64,
-) -> u8 {
+) {
     let (x, y) = (x as f64, y as f64);
     let event = match kind {
-        4 if EXIT.load(Ordering::Acquire) => return 1,
-        4 => Event::Back,
         5 => {
             // Android may stop scheduling the renderer before it handles
             // this event. Silence the realtime callback on the UI thread.
@@ -66,7 +61,6 @@ extern "system" fn Java_dev_gpui_mobile_CrossingActivity_event(
     };
     let at = Instant::now() - Duration::from_millis(age.clamp(0, 10000) as u64);
     let _ = INPUT.0.try_send(Timed(at, event));
-    0
 }
 
 // Each single-frame strip has a stable atlas slot. Retire only one slot
@@ -119,6 +113,24 @@ impl Bands {
             }
             x += width;
         }
+    }
+}
+
+/// Go to the home screen. The run stays paused in memory.
+fn leave() {
+    let result = jni::with_env(|env| {
+        let activity = jni::activity(env)?;
+        env.call_method(
+            &activity,
+            jni_str!("moveTaskToBack"),
+            jni_sig!("(Z)Z"),
+            &[true.into()],
+        )
+        .map_err(|e| e.to_string())
+        .map(|_| ())
+    });
+    if let Err(e) = result {
+        log::warn!("Cannot leave the game: {e}");
     }
 }
 
@@ -193,6 +205,9 @@ impl Root {
             }
         }
         self.session.handle(event);
+        if self.session.take_exit() {
+            leave();
+        }
         if let Some(request) = self.session.updates.take_request() {
             match (&self.updater, request) {
                 (Some(updater), Request::Check) => updater.check(),
@@ -202,7 +217,6 @@ impl Root {
                 (None, _) => self.session.handle(Event::Update(State::Unreachable)),
             }
         }
-        EXIT.store(self.session.can_leave(), Ordering::Release);
     }
     fn drain(&mut self) {
         while let Ok(event) = INPUT.1.try_recv() {
@@ -212,7 +226,6 @@ impl Root {
     fn update(&mut self) {
         self.drain();
         self.tick(Instant::now());
-        EXIT.store(self.session.can_leave(), Ordering::Release);
         self.playback.update(&mut self.session);
         let data = self.session.game.settings.save();
         if data != self.stored {

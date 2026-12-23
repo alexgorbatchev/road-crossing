@@ -55,7 +55,7 @@ fn the_offer_waits_for_the_starting_field() {
     tap(&mut s, button);
     s.advance(300);
     assert!(!s.updates.is_open() && s.game.y > row);
-    s.handle(Event::Back);
+    s.step_back();
     assert_eq!(s.game.mode, Mode::Pause);
     assert!(!s.offers_update());
     s.game.retry();
@@ -65,7 +65,7 @@ fn the_offer_waits_for_the_starting_field() {
 #[test]
 fn the_card_freezes_the_field_until_it_closes() {
     let mut s = opened(State::Available(release()));
-    assert!(!s.game.started && !s.animate() && !s.can_leave());
+    assert!(!s.game.started && !s.animate());
     let time = s.game.time;
     s.advance(500);
     // A tap beside the controls does nothing.
@@ -80,7 +80,7 @@ fn the_card_freezes_the_field_until_it_closes() {
     let leave = s.layout.button(2);
     tap(&mut s, leave);
     assert_eq!(s.updates.take_request(), Some(Request::Cancel));
-    assert!(!s.updates.is_open() && s.animate() && s.can_leave());
+    assert!(!s.updates.is_open() && s.animate());
     s.game.command(Direction::Up);
     s.advance(300);
     assert_eq!(s.game.score, 1);
@@ -100,12 +100,12 @@ fn back_leaves_every_step_except_the_last() {
     ] {
         let mut s = opened(state);
         assert!(s.updates.entry().offered);
-        s.handle(Event::Back);
+        s.step_back();
         assert!(!s.updates.is_open());
         assert_eq!(s.updates.take_request(), Some(Request::Cancel));
     }
     let mut s = opened(State::Installing(release()));
-    s.handle(Event::Back);
+    s.step_back();
     let leave = s.layout.button(2);
     tap(&mut s, leave);
     assert!(s.updates.is_open());
@@ -167,7 +167,7 @@ fn paused(state: State) -> Session {
     let mut s = session(state);
     s.game.command(Direction::Up);
     s.advance(300);
-    s.handle(Event::Back);
+    s.step_back();
     assert_eq!(s.game.mode, Mode::Pause);
     s
 }
@@ -239,18 +239,18 @@ fn an_old_answer_does_not_outlast_the_menu() {
         s.handle(Event::Update(state.clone()));
         s.advance(60_000);
         assert_ne!(labels(&s).0, "CHECK FOR UPDATES");
-        s.handle(Event::Back);
+        s.step_back();
         s.advance(16);
         assert_eq!(labels(&s).0, "CHECK FOR UPDATES");
 
-        s.handle(Event::Back);
+        s.step_back();
         s.handle(Event::Update(state));
         s.handle(Event::Focus(false));
         assert_eq!(labels(&s).0, "CHECK FOR UPDATES");
     }
     let mut s = paused(State::Available(release()));
     s.handle(Event::Focus(false));
-    s.handle(Event::Back);
+    s.step_back();
     s.advance(16);
     assert!(s.updates.is_offered());
 }

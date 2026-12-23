@@ -233,7 +233,6 @@ fn race_pans_each_hop_and_never_silences_the_other_players_warning() {
 
 #[test]
 fn stereo_countdown_and_launch_stop_on_pause_mute_or_fold_without_stale_tails() {
-    use crate::input::Event;
     let mut s = two_players(505.);
     let bus = Soundtrack::default();
     let mut mixers = Default::default();
@@ -250,7 +249,7 @@ fn stereo_countdown_and_launch_stop_on_pause_mute_or_fold_without_stale_tails() 
     }
     for reason in 0..3 {
         match reason {
-            0 => s.handle(Event::Back),
+            0 => s.step_back(),
             1 => s.game.settings.muted = true,
             _ => s.resize(412., 892.),
         }
@@ -260,7 +259,7 @@ fn stereo_countdown_and_launch_stop_on_pause_mute_or_fold_without_stale_tails() 
         s.resize(800., 820.);
         s.game.settings.muted = false;
         if s.duo.as_ref().unwrap().stage == DuoStage::Paused {
-            s.handle(Event::Back);
+            s.step_back();
         }
         s.advance(3000);
         for g in &mut s.duo.as_mut().unwrap().players {

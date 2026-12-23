@@ -43,7 +43,6 @@ fn start(button: usize) -> Session {
     s.resize(800., 820.);
     let Rect(x, y, w, h) = s.layout.two_players();
     tap(&mut s, x + w / 2., y + h / 2.);
-    assert!(!s.can_leave());
     choose(&mut s, button);
     assert_eq!(pair(&s).stage, Lobby);
     s
@@ -93,8 +92,7 @@ fn mode_is_opt_in_before_the_first_hop_on_a_large_square_window() {
         tap(&mut s, x + 7., y + 6.);
         assert_eq!(s.game.mode == Mode::Choose, available);
         if available {
-            s.handle(Event::Back);
-            assert!(s.can_leave());
+            s.step_back();
             both(&mut s);
         }
         s.advance(STEP);
@@ -239,7 +237,7 @@ fn either_pause_and_focus_loss_freeze_both_games_and_clear_both_buffers() {
         s.advance(24000);
         s.handle(Event::Focus(true));
         assert_eq!(pair(&s).stage, Paused);
-        s.handle(Event::Back);
+        s.step_back();
         s.advance(3000);
         assert_eq!(before, pair(&s).players.each_ref().map(|g| (g.time, g.y)));
         s.advance(300);
@@ -260,7 +258,7 @@ fn folding_preserves_the_race_and_only_confirmed_exit_returns_to_solo() {
     assert_eq!(pair(&s).stage, Paused);
     tap(&mut s, 206., 563.);
     assert_eq!(pair(&s).stage, Confirm);
-    s.handle(Event::Back);
+    s.step_back();
     s.resize(800., 820.);
     assert_eq!(pair(&s).players[0].time, 84);
     tap(&mut s, 600., 470.);
@@ -270,9 +268,9 @@ fn folding_preserves_the_race_and_only_confirmed_exit_returns_to_solo() {
     tap(&mut s, 200., 470.);
     assert_eq!(pair(&s).stage, Paused);
     s.resize(412., 892.);
-    s.handle(Event::Back);
+    s.step_back();
     tap(&mut s, 206., 563.);
-    assert!(s.duo.is_none() && s.can_leave());
+    assert!(s.duo.is_none());
     assert_eq!(s.game.settings.save(), "0 off\n");
 }
 
@@ -313,7 +311,6 @@ fn equal_fatal_landings_are_a_draw_and_a_rematch_resets_both_sides() {
     assert_ne!(seed, next);
     assert_eq!(next, r.players[1].seed);
     tap(&mut s, 365., 70.);
-    assert!(s.can_leave());
     let Rect(x, y, ..) = s.layout.two_players();
     tap(&mut s, x + 10., y + 10.);
     choose(&mut s, 1);
@@ -344,7 +341,7 @@ fn a_survivor_must_beat_the_eliminated_players_score() {
     assert_eq!(pair(&s).stage, Finished);
     assert_eq!(pair(&s).players[1].score, 2);
     tap(&mut s, 200., 525.);
-    assert!(s.duo.is_none() && s.can_leave());
+    assert!(s.duo.is_none());
 }
 
 #[test]
@@ -381,10 +378,8 @@ fn two_players_opens_a_choice_without_committing_to_a_race() {
     let mut s = Session::new(Game::new(1234, Default::default()));
     s.resize(800., 820.);
     tap(&mut s, 580., 80.);
-    assert!(!s.can_leave());
     assert!(s.duo.is_none());
     assert!(!s.animate());
-    s.handle(Event::Back);
-    assert!(s.can_leave());
+    s.step_back();
     assert!(!s.game.started);
 }

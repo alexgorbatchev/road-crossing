@@ -60,7 +60,7 @@ fn race_boards_share_terrain_but_keep_their_own_uniform_header_and_ready_state()
     assert!(left[..550 * row] == ready[..550 * row]);
     assert!(left != ready);
     assert!(right == board_pixels(&mut renderer, &s, 1));
-    s.handle(Event::Back);
+    s.step_back();
     assert!(solo == renderer.board(&s, 0, 720, 738));
 }
 
@@ -76,14 +76,14 @@ fn race_overlays_follow_both_scores_and_survive_display_and_cache_changes() {
     s.advance(3000);
     let running = board_pixels(&mut renderer, &s, 1);
     assert!(countdown != running);
-    s.handle(Event::Back);
+    s.step_back();
     let paused = board_pixels(&mut renderer, &s, 1);
     assert!(paused != running);
     s.resize(412., 892.);
     let cover = renderer.board(&s, 0, 360, 780).to_vec();
     tap(&mut s, 206., 565.);
     assert!(cover != renderer.board(&s, 0, 360, 780));
-    s.handle(Event::Back);
+    s.step_back();
     s.resize(800., 820.);
     renderer.release_frame();
     assert!(paused == board_pixels(&mut renderer, &s, 1));
@@ -218,7 +218,7 @@ fn countdown_leaves_the_shared_course_clear_at_both_aspect_limits() {
         c.dim(0., h as f64, 92);
         assert!(c.surface.data()[mid.clone()] == counting[mid]);
         assert!(running == team_frame(&mut Renderer::default(), &s));
-        s.handle(Event::Back);
+        s.step_back();
         let paused = team_frame(&mut r, &s);
         assert!(paused != running);
         s.resize(412., 892.);
@@ -294,7 +294,7 @@ fn shared_header_tracks_the_last_safe_landing_and_releases_the_solo_cache() {
     assert!(level == team_frame(&mut Renderer::default(), &s));
     s.duo.as_mut().unwrap().stage = DuoStage::Finished;
     assert!(team_frame(&mut r, &s) != level);
-    s.handle(Event::Back);
+    s.step_back();
     assert!(solo == team_frame(&mut r, &s));
 }
 

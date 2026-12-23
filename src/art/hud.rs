@@ -647,7 +647,10 @@ impl Canvas<'_> {
         let title = if g.bloody { "Bloody mode" } else { "Paused" };
         self.tall_card(l, title, g.bloody, ROW);
         self.pause_controls([l.pause_row(0), l.pause_row(1)], g.settings.muted);
-        self.button_at(l.pause_row(2), "RESTART", INK, Symbol::Restart);
+        let unit = self.scale * l.menu_scale();
+        let [restart, exit] = l.restart_or_exit();
+        self.half_button(self.logical(restart), "RESTART", INK, unit);
+        self.half_button(self.logical(exit), "EXIT", INK, unit);
         let entry = updates.entry();
         let color = if entry.offered { MINT } else { INK };
         self.double_button(

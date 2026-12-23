@@ -20,7 +20,7 @@ The whole game surface acts as an invisible controller. A tap near the bottom co
 | Swipe up or down | Hop one row forward or backward. |
 | Swipe left or right | Hop one column along the current row. |
 | Hold still | Wait indefinitely on safe ground. On a log, travel with it. |
-| Tap pause or press Android Back during play | Freeze the run and open the pause menu. |
+| Tap pause during play | Freeze the run and open the pause menu. |
 
 Directions follow the grid. Up means toward the far bank even though the lanes slope across the display. The character faces the last accepted direction. There are no diagonal moves, double jumps or automatic repeated hops.
 
@@ -30,13 +30,19 @@ Directions follow the grid. Up means toward the far bank even though the lanes s
 - A touch belongs to the surface where it starts. Dragging across pause during a swipe cannot open the menu. On pause, resume, loss or retry, discard unfinished gestures and wait for all fingers to lift before accepting new input.
 - Use a 200 ms hop followed by 67 ms of recovery on the landing tile. The fastest repeat interval is 267 ms, close to the observed eight-frame bursts. Ignore moves committed in the first 167 ms after takeoff. During the remaining 100 ms, queue the first direction and discard later inputs. At 267 ms validate the queued move from the current position and launch it if legal. A log carries its rider during recovery. Vehicle contact and drift still apply. Clear the queue on pause, loss or restart.
 
+## Leaving the game
+
+Ignore Android Back on every screen. Its swipe from the side edges is too easy to trigger while hopping. Every menu needs its own way back. **Exit** in the solo pause menu goes to the home screen and leaves the run paused. Android's Home gesture does the same from anywhere.
+
+Ask Android to pass on swipes that start at the side edges in the 200 dp under the player's thumbs, so they move the character. Elsewhere on the edge Android takes the swipe, and nothing happens.
+
 ## Updates
 
 The game looks for a new version only when the player asks. The last control in the solo pause menu shows the installed version and checks for a newer one. It reports its progress in place: checking, up to date, failed, or the new version next to the installed one. Drop an up-to-date or failed answer when the menu closes.
 
 Keep offering a version that was found until it is installed or replaced. Besides the pause menu, show **Update** on the solo starting field. Never show it during a run, on a result card or in a two-player mode.
 
-Either button opens a card with both versions and the release notes. Freeze the game while the card is open. An update runs only while its card is open. If a run is paused behind the card, say that updating ends it. **Not Now**, **Cancel** and Android Back stop the update and return to the pause menu or the field. Nothing can stop it once Android is installing. Before asking Android for permission, explain why. Name the cause of a failure and offer to try again.
+Either button opens a card with both versions and the release notes. Freeze the game while the card is open. An update runs only while its card is open. If a run is paused behind the card, say that updating ends it. **Not Now** and **Cancel** stop the update and return to the pause menu or the field. Nothing can stop it once Android is installing. Before asking Android for permission, explain why. Name the cause of a failure and offer to try again.
 
 ## Two players
 
@@ -60,7 +66,7 @@ Player 1 takes the mint left board. Player 2 takes the gold right board. Use the
 
 ### Shared controls and sound
 
-Pause, Android Back, a change of window size or loss of focus pauses a live game for both players. Unfold and tap **Resume** for a fresh countdown. **Exit to Solo** asks before abandoning a live game. **Solo** restores the original starting bank. Neither two-player mode changes the saved solo best.
+Pause, a change of window size or loss of focus pauses a live game for both players. Unfold and tap **Resume** for a fresh countdown. **Exit to Solo** asks before abandoning a live game. **Solo** restores the original starting bank. Neither two-player mode changes the saved solo best.
 
 The sound setting applies to both players and survives relaunch. Center the countdown and start tones. Pan movement, impacts and warnings toward the corresponding player while keeping a quieter signal on the other speaker. Pitch the rabbit’s hop a fifth above the fox’s so both are distinct even on a single speaker.
 
@@ -164,7 +170,7 @@ The mode also unlocks everything below. None of it appears in the normal game.
 
 **Coroner's report.** Replace the solo result with the score, the cause and speed of impact, how far the pack flew, how many of seven parts were recovered and the state of the parcel. Offer **Killcam** after any death and **Drive it** after a vehicle or train.
 
-**Killcam.** Replay the last two seconds at half speed with a closer camera and sound an octave down. Reproduce the recorded moves and the same impact exactly. A tap, Back or losing focus returns to the report.
+**Killcam.** Replay the last two seconds at half speed with a closer camera and sound an octave down. Reproduce the recorded moves and the same impact exactly. A tap or losing focus returns to the report.
 
 **Drive it.** Take the wheel of the vehicle that hit you for 30 seconds. Hold anywhere to accelerate and release to brake. Eight foxes cross back and forth. They judge the gap by the current speed, and three in four freeze in the headlights. A fast approach keeps some of them on the grass, so slowing down lures them out. Any contact with the moving vehicle is a hit. The remains stay on the road until the shift ends, and the next fox runs in from below the screen. No fox appears or disappears in view. Show one fixed line of instructions until the first release of the pedal, then hide it, repeat shifts included. Count the hits and save the highest total.
 
@@ -189,7 +195,7 @@ The first death no longer ends the run. The body stays where it fell. Land on it
 
 ## Pause, interruptions and sound
 
-Pause freezes the hop, recovery, camera, traffic, log drift, signals and all gameplay timers. **Resume** returns directly to the safe start if the player has yet to move. In a live run it continues from the same instant after a three-second visual countdown. Ignore gameplay gestures during the countdown. **Restart** asks for confirmation before abandoning a live run. Back from the pause menu has the same effect as Resume. Back from the starting or results screen leaves the game.
+Pause freezes the hop, recovery, camera, traffic, log drift, signals and all gameplay timers. **Resume** returns directly to the safe start if the player has yet to move. In a live run it continues from the same instant after a three-second visual countdown. Ignore gameplay gestures during the countdown. **Restart** asks for confirmation before abandoning a live run.
 
 Losing focus pauses play immediately. Returning to an interrupted run shows the pause menu. Returning after a loss keeps the result. A terminated process starts at the bank on the next launch. Preserve the personal best and sound setting across both cases. Never advance hazards by the time spent away.
 

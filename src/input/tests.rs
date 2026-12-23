@@ -40,7 +40,7 @@ fn whole_surface_including_score_is_live_except_for_the_pause_rect() {
     assert_eq!(s.game.mode, Mode::Pause);
     assert!(!s.animate());
     tap(&mut s, 200., 300.);
-    assert!(s.can_leave() && s.animate());
+    assert!(s.animate());
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn interruption_discards_input_and_elapsed_time_including_countdown() {
         (s.game.time, s.game.y, s.game.mode),
         (100, 0.5, Mode::Pause)
     );
-    s.handle(Event::Back);
+    s.step_back();
     s.advance(1500);
     s.handle(Event::Focus(false));
     s.handle(Event::Focus(true));
@@ -118,17 +118,17 @@ fn pause_sound_confirmation_and_fresh_retry() {
     let mut s = session();
     tap(&mut s, 150., 300.);
     s.advance(300);
-    s.handle(Event::Back);
+    s.step_back();
     tap(&mut s, 200., 360.);
     assert!(s.game.settings.muted);
-    tap(&mut s, 200., 420.);
+    tap(&mut s, 140., 420.);
     assert_eq!(s.game.mode, Mode::Confirm);
     tap(&mut s, 200., 420.);
     assert_eq!((s.game.mode, s.game.score), (Mode::Pause, 1));
-    tap(&mut s, 200., 420.);
-    s.handle(Event::Back);
+    tap(&mut s, 140., 420.);
+    s.step_back();
     assert_eq!(s.game.mode, Mode::Pause);
-    tap(&mut s, 200., 420.);
+    tap(&mut s, 140., 420.);
     tap(&mut s, 200., 480.);
     assert_eq!((s.game.mode, s.game.score), (Mode::Play, 0));
     assert!(s.game.settings.muted);
@@ -139,7 +139,6 @@ fn pause_sound_confirmation_and_fresh_retry() {
     s.handle(Event::Focus(false));
     s.handle(Event::Focus(true));
     assert_eq!(s.game.mode, Mode::Result(Cause::Water));
-    assert!(s.can_leave());
     tap(&mut s, 200., 480.);
     assert_eq!((s.game.mode, s.game.settings.best), (Mode::Play, 1));
 }
@@ -183,10 +182,10 @@ fn buffered_down_swipes_return_to_the_start_without_farming_points() {
         assert_eq!((s.game.y, s.game.score), (row as f64, 6));
         if row == 4 {
             assert_eq!(s.game.camera(), 6.);
-            s.handle(Event::Back);
+            s.step_back();
             s.advance(2000);
             assert_eq!(s.game.camera(), 6.);
-            s.handle(Event::Back);
+            s.step_back();
             s.advance(3000);
         }
     }
@@ -219,7 +218,7 @@ fn five_paused_header_taps_toggle_only_the_current_session() {
         s.game.settings.best = 27;
         s.game.command(Up);
         s.advance(120);
-        s.handle(Event::Back);
+        s.step_back();
         header_taps(&mut s, 4);
         assert!(!s.game.bloody);
         header_taps(&mut s, 1);
@@ -230,13 +229,13 @@ fn five_paused_header_taps_toggle_only_the_current_session() {
         );
         assert!(s.game.cues.is_empty());
         assert_eq!(s.game.settings.save(), "27 off\n");
-        s.handle(Event::Back);
+        s.step_back();
         s.advance(3080);
         assert_eq!((s.game.score, s.game.y), (1, 1.));
         let restart_y = s.layout.button(2).1 + 5.;
-        s.handle(Event::Back);
-        let restart = s.layout.pause_row(2).1 + 5.;
-        tap(&mut s, width / 2., restart);
+        s.step_back();
+        let restart = s.layout.restart_or_exit()[0];
+        tap(&mut s, restart.0 + 5., restart.1 + 5.);
         header_taps(&mut s, 5);
         assert!(s.game.bloody && s.game.mode == Mode::Confirm);
         tap(&mut s, width / 2., restart_y);
@@ -246,7 +245,7 @@ fn five_paused_header_taps_toggle_only_the_current_session() {
         tap(&mut s, width / 2., restart_y);
         assert!(s.game.bloody && s.game.mode == Mode::Play);
         assert!(!Game::new(47, s.game.settings).bloody);
-        s.handle(Event::Back);
+        s.step_back();
         header_taps(&mut s, 5);
         assert!(!s.game.bloody);
     }
@@ -256,14 +255,14 @@ fn five_paused_header_taps_toggle_only_the_current_session() {
 fn interrupted_header_taps_never_count_toward_an_unlock() {
     for interrupt in 0..8 {
         let mut s = session();
-        s.handle(Event::Back);
+        s.step_back();
         header_taps(&mut s, 4);
         match interrupt {
             0 => tap(&mut s, 15., 280.),
             1 => tap(&mut s, 200., 360.),
             2 => {
-                s.handle(Event::Back);
-                s.handle(Event::Back);
+                s.step_back();
+                s.step_back();
             }
             3 => {
                 s.handle(Event::Focus(false));
@@ -288,4 +287,23 @@ fn interrupted_header_taps_never_count_toward_an_unlock() {
         header_taps(&mut s, 1);
         assert!(s.game.bloody, "interruption {interrupt}");
     }
+}
+
+#[test]
+fn only_the_exit_control_leaves_and_it_keeps_the_run() {
+    let mut s = session();
+    s.game.command(Up);
+    s.advance(300);
+    s.step_back();
+    let [Rect(x, y, w, h), exit] = s.layout.restart_or_exit();
+    // The gap between the two halves does nothing.
+    tap(&mut s, x + w + 4., y + h / 2.);
+    assert!(!s.take_exit() && s.game.mode == Mode::Pause);
+    tap(&mut s, exit.0 + exit.2 / 2., exit.1 + exit.3 / 2.);
+    assert!(s.take_exit() && !s.take_exit());
+    s.handle(Event::Focus(false));
+    s.handle(Event::Focus(true));
+    assert_eq!((s.game.mode, s.game.score), (Mode::Pause, 1));
+    tap(&mut s, x + w / 2., y + h / 2.);
+    assert_eq!(s.game.mode, Mode::Confirm);
 }

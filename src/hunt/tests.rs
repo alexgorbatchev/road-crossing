@@ -215,9 +215,9 @@ fn the_pedal_follows_the_finger_and_menus_lead_back_to_a_new_crossing() {
     let again = s.hunt.as_ref().unwrap();
     assert!(again.running() && again.kills == 0);
     assert_eq!(again.stage.settings.kills, 6);
-    s.handle(Event::Back);
+    s.step_back();
     let at = button(&s, 2);
     press(&mut s, at);
-    assert!(s.hunt.is_none() && s.can_leave());
+    assert!(s.hunt.is_none());
     assert_eq!((s.game.mode, s.game.settings.kills), (Mode::Play, 6));
 }

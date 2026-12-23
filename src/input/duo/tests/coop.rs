@@ -43,12 +43,11 @@ fn choosing_solo_or_folding_cancels_without_spending_the_solo_course() {
         } else {
             choose(&mut s, 2);
         }
-        assert!(s.can_leave());
         assert_eq!((s.game.seed, s.game.time), (15, 700));
     }
     tap(&mut s, 580., 80.);
     choose(&mut s, 0);
-    s.handle(Event::Back);
+    s.step_back();
     tap(&mut s, 580., 80.);
     choose(&mut s, 1);
     assert!(s.split_screen());
@@ -221,7 +220,6 @@ fn shared_pause_controls_preserve_both_hops_on_fold_and_exit_to_untouched_solo()
     assert_eq!(pair(&s).stage, Paused);
     choose(&mut s, 2);
     choose(&mut s, 2);
-    assert!(s.can_leave());
     assert_eq!(
         (s.game.seed, s.game.time, s.game.settings.best),
         (1234, 0, 0)
@@ -358,8 +356,8 @@ fn a_shoved_partner_drowns_floats_and_is_revived_on_the_far_bank() {
 #[test]
 fn pausing_keeps_the_dead_dead_and_losing_both_ends_the_run() {
     let mut s = drowned();
-    s.handle(Event::Back);
-    s.handle(Event::Back);
+    s.step_back();
+    s.step_back();
     s.advance(3000);
     let d = pair(&s);
     assert_eq!(d.stage, Running);
