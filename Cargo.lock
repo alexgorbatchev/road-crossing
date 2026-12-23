@@ -1167,8 +1167,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-mobile-updater"
-version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-mobile-updater?rev=8390ab21c574db5e42299ca77887bd6eeaa96ce2#8390ab21c574db5e42299ca77887bd6eeaa96ce2"
+version = "0.2.0"
+source = "git+https://github.com/alexgorbatchev/gpui-mobile-updater?rev=380ceb46789fe8fb44e94e37045bf6476364b93b#380ceb46789fe8fb44e94e37045bf6476364b93b"
 dependencies = [
  "jni 0.22.4",
  "log",
@@ -2931,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "road-crossing"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "android-activity",
  "async-channel",

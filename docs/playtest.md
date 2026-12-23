@@ -99,7 +99,7 @@ Installed copies read `update.json` from the latest GitHub release, so every rel
 just manifest notes.md road-crossing-arm64-v8a.apk road-crossing-x86_64.apk
 ```
 
-1. Install the previous release and set a best. Open the game after publishing. Check for **Update** on the starting field. Start a run and pause it. The button should be gone.
+1. Install the previous release and set a best. After publishing, set the device's date more than a week ahead, because the game checks once a week. Open the game. Check for **Update** on the starting field. Start a run and pause it. The button should be gone.
 2. Open the card and tap **Update**. Leave the settings screen without allowing installs, then return and allow them. The update should continue by itself or from the button.
 3. Cancel a download and start it again. Turn off the network during another and check for a clear message.
 4. Let it finish. Open the game and check the version, best and sound setting.

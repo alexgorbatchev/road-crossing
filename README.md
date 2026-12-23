@@ -1,6 +1,6 @@
 `Road Crossing` is an Android game for quick, one-handed runs. Guide a fox courier across traffic, rivers and railways. Unfold your phone to team up with a rabbit or race another fox. The game began as a hackweek challenge at an SF AI meetup.
 
-**[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.0/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.4.0](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.4.0)
+**[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.1/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.4.1](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.4.1)
 
 <p>
   <a href="docs/screenshots/traffic.png"><img src="docs/screenshots/traffic.png" width="32%" alt="The fox waits on the grass as cars and vans pass on the first road"></a>
@@ -64,7 +64,7 @@ Either player can pause the game. Folding the phone holds the score on the cover
 1. The course changes each run. The first two steps are clear, rivers begin after row 15 and the first train crosses just beyond row 30.
 2. Your score tracks the farthest safe landing. Swipe down as many times as you like, all the way back to the starting bank. You keep your points and level. Revisiting a row earns nothing.
 3. A new level begins every 15 points. The speed limit stops rising at level 6. Later levels vary the layout and timing.
-4. The game works offline. When it opens, it asks GitHub for the latest version and stays quiet if there is no connection. It saves your best and sound preference in private app storage. Switching apps pauses play. If Android terminates the process, the next launch starts a new run.
+4. The game works offline. At most once a week, it asks GitHub for the latest version when you open it. It stays quiet if there is no connection. It saves your best and sound preference in private app storage. Switching apps pauses play. If Android terminates the process, the next launch starts a new run.
 
 # Prerequisites
 
@@ -73,7 +73,7 @@ Either player can pause the game. Folding the phone holds the score on the cover
 
 # Installation
 
-On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.0/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
+On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.1/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
 
 To update later, tap **Update** on the starting field. The first time, Android opens a settings screen where you allow installs from Road Crossing. The game closes when the update finishes. Open it again to play.
 
@@ -83,7 +83,7 @@ For USB installation, enable USB debugging and set `SERIAL` to the device ID sho
 adb -s "$SERIAL" install -r road-crossing-arm64-v8a.apk
 ```
 
-For an emulator, [download the x86_64 APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.0/road-crossing-x86_64.apk) and use the emulator's serial number.
+For an emulator, [download the x86_64 APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.1/road-crossing-x86_64.apk) and use the emulator's serial number.
 
 ```sh
 adb -s "$SERIAL" install -r road-crossing-x86_64.apk

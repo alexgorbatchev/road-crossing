@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// The shortest time between looking for new versions.
+const UPDATE_CHECKS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 struct Timed(Instant, Event);
 static INPUT: LazyLock<(async_channel::Sender<Timed>, async_channel::Receiver<Timed>)> =
     LazyLock::new(async_channel::unbounded);
@@ -295,6 +298,7 @@ fn android_main(app: AndroidApp) {
                 .try_send(Timed(Instant::now(), Event::Update(state)));
         })
     }
+    .inspect(|updater| updater.check_every(UPDATE_CHECKS))
     .inspect_err(|e| log::warn!("Updates are off: {e}"))
     .ok();
     let platform = jni::shared_platform().expect("Android platform unavailable");
