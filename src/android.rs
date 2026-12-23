@@ -3,7 +3,7 @@ use crate::{
     game::{Game, Settings},
     input::{Event, Phase, Session, Touch},
     playback::{self, Playback},
-    update::Request,
+    update::{Request, State},
 };
 use android_activity::AndroidApp;
 use gpui::{
@@ -21,9 +21,6 @@ use std::{
     },
     time::{Duration, Instant, SystemTime},
 };
-
-/// The shortest time between looking for new versions.
-const UPDATE_CHECKS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 struct Timed(Instant, Event);
 static INPUT: LazyLock<(async_channel::Sender<Timed>, async_channel::Receiver<Timed>)> =
@@ -196,14 +193,13 @@ impl Root {
             }
         }
         self.session.handle(event);
-        if let Some((updater, request)) = self
-            .updater
-            .as_ref()
-            .zip(self.session.updates.take_request())
-        {
-            match request {
-                Request::Install => updater.install(),
-                Request::Cancel => updater.cancel(),
+        if let Some(request) = self.session.updates.take_request() {
+            match (&self.updater, request) {
+                (Some(updater), Request::Check) => updater.check(),
+                (Some(updater), Request::Install) => updater.install(),
+                (Some(updater), Request::Cancel) => updater.cancel(),
+                // The updater did not start, so say that checking fails.
+                (None, _) => self.session.handle(Event::Update(State::Unreachable)),
             }
         }
         EXIT.store(self.session.can_leave(), Ordering::Release);
@@ -298,7 +294,6 @@ fn android_main(app: AndroidApp) {
                 .try_send(Timed(Instant::now(), Event::Update(state)));
         })
     }
-    .inspect(|updater| updater.check_every(UPDATE_CHECKS))
     .inspect_err(|e| log::warn!("Updates are off: {e}"))
     .ok();
     let platform = jni::shared_platform().expect("Android platform unavailable");

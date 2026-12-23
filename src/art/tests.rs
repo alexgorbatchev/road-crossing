@@ -473,7 +473,10 @@ fn pause_freezes_entire_frame_and_menu_choices_change_pixels() {
         .filter(|(_, (a, b))| a != b)
         .map(|(i, _)| i / 180)
         .collect::<Vec<_>>();
-    assert!(!differences.is_empty() && differences.iter().all(|v| (174..198).contains(v)));
+    let Rect(_, y, _, h) = PHONE.pause_row(1);
+    let scale = 180. / PHONE.w;
+    let rows = (y * scale) as usize..((y + h) * scale) as usize;
+    assert!(!differences.is_empty() && differences.iter().all(|v| rows.contains(v)));
     g.mode = Mode::Confirm;
     assert!(muted != render(&g));
     g.resume();
@@ -640,7 +643,7 @@ fn short_view_keeps_the_prompt_clear_of_the_navigation_bar() {
     c.height = 550.;
     c.ratio = 2.;
     c.scale = 360. / layout.w;
-    c.hud(&g, layout);
+    c.hud(&g, layout, &Updates::default());
     let rows = c.surface.data().as_chunks::<{ 720 * 4 }>().0.iter();
     // 48dp system bar and 12dp gutter at 2.25 physical pixels per dp.
     assert!(
@@ -1353,7 +1356,7 @@ fn recorded_band_render_matches_direct_canvas_bit_for_bit() {
         };
         c.terrain(&g);
         c.world(&g, layout, None, &[]);
-        c.hud(&g, layout);
+        c.hud(&g, layout, &Updates::default());
         let dir = c.surface.take();
 
         assert!(rec == dir, "band seam at step {step}");

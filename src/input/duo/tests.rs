@@ -120,7 +120,7 @@ fn unfolding_during_a_solo_hop_pauses_without_switching_modes() {
     let l = s.layout;
     let card_bottom = l.menu_header().1 + 279. * l.menu_scale() + 5. * l.w / 360.;
     assert!(card_bottom <= l.h - l.bottom - 11.99);
-    tap(&mut s, 400., 300.);
+    tap(&mut s, 400., l.pause_row(0).1 + 10.);
     s.advance(3100);
     assert_eq!((s.game.score, s.game.mode), (1, Mode::Play));
 }

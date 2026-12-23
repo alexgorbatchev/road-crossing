@@ -118,6 +118,9 @@ impl Session {
             return;
         }
         let mode = self.game.mode;
+        if mode != Mode::Pause {
+            self.updates.forget_answer();
+        }
         if self.game.bloody {
             self.tape.record(&self.game);
         }
@@ -126,7 +129,7 @@ impl Session {
             self.gesture.clear()
         }
     }
-    /// New versions are offered on the solo starting field alone.
+    /// A version that was found stays on offer on the solo starting field.
     pub fn offers_update(&self) -> bool {
         self.updates.is_offered()
             && !self.game.started
@@ -254,6 +257,7 @@ impl Session {
                 }
                 if !focused {
                     self.replay = Option::None;
+                    self.updates.forget_answer();
                 }
                 if let Some(duo) = duo {
                     if !focused {
@@ -355,7 +359,7 @@ impl Session {
                         g.command(dir)
                     }
                     NineLives => g.toggle_nine_lives(),
-                    OpenUpdate => self.updates.open(),
+                    OpenUpdate => self.updates.tap(g.started),
                     Killcam => {
                         self.replay = self.tape.replay(g).map(Box::new);
                         self.gesture.clear();
@@ -417,6 +421,9 @@ impl Rect {
         x >= self.0 && x < self.0 + self.2 && y >= self.1 && y < self.1 + self.3
     }
 }
+/// Distance between menu controls, before scaling.
+pub const ROW: f64 = 59.;
+
 impl Layout {
     pub fn pause(self) -> Rect {
         let size = 48f64.max(self.w * 0.11);
@@ -424,9 +431,14 @@ impl Layout {
     }
     pub fn menu_scale(self) -> f64 {
         // A landscape inner display can be wider than it is tall. The
-        // card extends 166 scaled dp below centre, plus its shadow.
-        let available = self.h * 0.5 - self.bottom - 12. - 5. * self.w / 360.;
-        (self.w / 440.).min(available / 166.).max(1.)
+        // card extends 166 scaled dp below centre, plus its shadow. The
+        // pause menu, the tallest, extends 113 and another row above it.
+        let below = self.h * 0.5 - self.bottom - 12. - 5. * self.w / 360.;
+        let above = self.h * 0.5 - self.top - 12.;
+        (self.w / 440.)
+            .min(below / 166.)
+            .min(above / (113. + ROW))
+            .max(1.)
     }
     pub fn menu_header(self) -> Rect {
         let unit = self.menu_scale();
@@ -439,11 +451,22 @@ impl Layout {
         )
     }
     pub fn button(self, i: usize) -> Rect {
+        self.row(i as f64)
+    }
+    /// The solo pause menu has a fourth control, so it starts one row higher.
+    pub fn pause_row(self, i: usize) -> Rect {
+        self.row(i as f64 - 1.)
+    }
+    pub fn pause_header(self) -> Rect {
+        let Rect(x, y, w, h) = self.menu_header();
+        Rect(x, y - ROW * self.menu_scale(), w, h)
+    }
+    fn row(self, i: f64) -> Rect {
         let scale = self.menu_scale();
         let w = (self.w - 72.).min(250. * scale);
         Rect(
             (self.w - w) / 2.,
-            self.h / 2. + (i as f64 * 59. - 22.) * scale,
+            self.h / 2. + (i * ROW - 22.) * scale,
             w,
             49. * scale,
         )
@@ -507,7 +530,12 @@ impl Layout {
             Mode::Choose => {
                 self.menu_action([Start(DuoMode::Coop), Start(DuoMode::Race), Solo], x, y)
             }
-            Mode::Pause if self.menu_header().contains(x, y) => PauseHeader,
+            Mode::Pause if self.pause_header().contains(x, y) => PauseHeader,
+            Mode::Pause => [Resume, Sound, Restart, OpenUpdate]
+                .into_iter()
+                .enumerate()
+                .find_map(|(i, a)| self.pause_row(i).contains(x, y).then_some(a))
+                .unwrap_or(None),
             Mode::Result(cause) if game.bloody => {
                 let [watch, drive] = self.report_buttons(cause.has_wheels());
                 if watch.contains(x, y) {
@@ -518,10 +546,9 @@ impl Layout {
                     self.menu_action([None, None, Retry], x, y)
                 }
             }
-            Mode::Pause | Mode::Confirm | Mode::Result(_) | Mode::Delivered => {
+            Mode::Confirm | Mode::Result(_) | Mode::Delivered => {
                 let actions = match game.mode {
                     Mode::Confirm => [None, Cancel, Restart],
-                    Mode::Pause => [Resume, Sound, Restart],
                     _ => [None, None, Retry],
                 };
                 self.menu_action(actions, x, y)

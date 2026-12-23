@@ -32,9 +32,11 @@ Directions follow the grid. Up means toward the far bank even though the lanes s
 
 ## Updates
 
-Offer **Update** on the solo starting field when a newer version is published. Never show it during a run, on a pause or result card, or in a two-player mode. Check at most once a week, when the game opens or returns to the screen. Keep offering a version that was found until it is installed or replaced. Stay silent when the check fails or finds nothing.
+The game looks for a new version only when the player asks. The last control in the solo pause menu shows the installed version and checks for a newer one. It reports its progress in place: checking, up to date, failed, or the new version next to the installed one. Drop an up-to-date or failed answer when the menu closes.
 
-The button opens a card with the version and its release notes. Freeze the field while the card is open. An update runs only while its card is open, so Android can never close a live run. **Not Now**, **Cancel** and Android Back stop it and return to the field. Nothing can stop it once Android is installing. Before asking Android for permission, explain why. Name the cause of a failure and offer to try again.
+Keep offering a version that was found until it is installed or replaced. Besides the pause menu, show **Update** on the solo starting field. Never show it during a run, on a result card or in a two-player mode.
+
+Either button opens a card with both versions and the release notes. Freeze the game while the card is open. An update runs only while its card is open. If a run is paused behind the card, say that updating ends it. **Not Now**, **Cancel** and Android Back stop the update and return to the pause menu or the field. Nothing can stop it once Android is installing. Before asking Android for permission, explain why. Name the cause of a failure and offer to try again.
 
 ## Two players
 

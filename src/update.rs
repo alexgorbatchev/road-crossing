@@ -1,20 +1,35 @@
-//! The offer of a new version. It appears on the starting field only, and an
-//! update runs only while its card is open, so Android never closes a live run.
+//! Checking for a new version from the pause menu, and installing it. The
+//! game never checks by itself. An update runs only while its card is open, so
+//! Android never closes the game without the player's say.
 use crate::input::Action;
 pub use gpui_mobile_updater::{Reason, State, Update};
 
 /// What the player asked the updater to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
+    Check,
     Install,
     Cancel,
 }
+
+/// The running version.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Default)]
 pub struct Updates {
     state: State,
     open: bool,
+    /// Whether the card was opened from a run, which installing would end.
+    during_run: bool,
     request: Option<Request>,
+}
+
+/// The control in the pause menu.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub title: String,
+    pub detail: String,
+    pub offered: bool,
 }
 
 /// Everything on the card besides its frame.
@@ -48,7 +63,7 @@ fn plain(text: &str) -> String {
 
 impl Updates {
     pub fn is_offered(&self) -> bool {
-        self.state != State::Idle
+        self.state.update().is_some()
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -57,8 +72,45 @@ impl Updates {
         self.state = state;
         self.open &= self.is_offered();
     }
-    pub(crate) fn open(&mut self) {
-        self.open = self.is_offered();
+    /// Look for a new version, or show the one already found.
+    pub(crate) fn tap(&mut self, during_run: bool) {
+        if self.is_offered() {
+            self.open = true;
+            self.during_run = during_run;
+        } else if self.state != State::Checking {
+            self.request = Some(Request::Check);
+        }
+    }
+    /// Drop the answer to an earlier check once the player has moved on.
+    pub(crate) fn forget_answer(&mut self) {
+        if matches!(self.state, State::Current | State::Unreachable) {
+            self.state = State::Idle;
+        }
+    }
+    pub fn entry(&self) -> Entry {
+        let (title, detail) = match &self.state {
+            State::Idle => ("CHECK FOR UPDATES", format!("Version {VERSION}")),
+            State::Checking => ("CHECKING...", format!("Version {VERSION}")),
+            State::Current => ("UP TO DATE", format!("Version {VERSION}")),
+            State::Unreachable => ("CHECK FAILED", format!("Version {VERSION} - Try again")),
+            State::Available(u)
+            | State::Permission(u)
+            | State::Downloading { update: u, .. }
+            | State::Installing(u)
+            | State::Confirming(u)
+            | State::Failed(u, _) => {
+                return Entry {
+                    title: format!("UPDATE TO {}", plain(&u.version)),
+                    detail: format!("You have {VERSION}"),
+                    offered: true,
+                };
+            }
+        };
+        Entry {
+            title: title.into(),
+            detail,
+            offered: false,
+        }
     }
     /// Android is replacing the app and can no longer be stopped.
     fn is_committed(&self) -> bool {
@@ -96,7 +148,9 @@ impl Updates {
             leave,
         };
         match &self.state {
-            State::Idle => card(String::new(), "", None, None),
+            State::Idle | State::Checking | State::Current | State::Unreachable => {
+                card(String::new(), "", None, None)
+            }
             State::Available(u) => {
                 let notes = u.notes.trim();
                 let notes = if notes.is_empty() {
@@ -104,7 +158,13 @@ impl Updates {
                 } else {
                     notes
                 };
-                card(version(u), notes, Some("UPDATE"), Some("NOT NOW"))
+                let end = if self.during_run {
+                    "\nUpdating ends this run."
+                } else {
+                    ""
+                };
+                let text = format!("You have version {VERSION}.{end}\n{notes}");
+                card(version(u), &text, Some("UPDATE"), Some("NOT NOW"))
             }
             State::Permission(_) => card(
                 "Allow updates".into(),

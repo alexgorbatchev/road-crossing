@@ -38,7 +38,7 @@ Some borrow the whole road and river. Others borrow a single crossing, like the 
 - **Read the traffic.** Watch the gaps, ride moving logs and wait for trains to clear. Lights and arrows carry the warnings when sound is off.
 - **Beat your own record.** Each new row reached safely scores one point. Retry gives you a fresh course and keeps your best.
 - **Play together.** On a large, nearly square screen, tap **2 Players** before the first hop. Choose **Co-op** to share a course or **Race** to compete side by side.
-- **Update in place.** When there is a new version, an **Update** button appears before your first hop. Your best and settings stay.
+- **Update in place.** Pause and tap **Check for updates** to see your version and the latest one. The game never checks by itself. Your best and settings stay.
 - **Find the other game.** Something happens if you keep tapping the **Paused** heading. It is not for children. The [rules](gameplay.md#optional-bloody-mode) spoil it.
 
 # How It Works
@@ -64,7 +64,7 @@ Either player can pause the game. Folding the phone holds the score on the cover
 1. The course changes each run. The first two steps are clear, rivers begin after row 15 and the first train crosses just beyond row 30.
 2. Your score tracks the farthest safe landing. Swipe down as many times as you like, all the way back to the starting bank. You keep your points and level. Revisiting a row earns nothing.
 3. A new level begins every 15 points. The speed limit stops rising at level 6. Later levels vary the layout and timing.
-4. The game works offline. At most once a week, it asks GitHub for the latest version when you open it. It stays quiet if there is no connection. It saves your best and sound preference in private app storage. Switching apps pauses play. If Android terminates the process, the next launch starts a new run.
+4. The game works offline. It contacts GitHub only when you check for updates. It saves your best and sound preference in private app storage. Switching apps pauses play. If Android terminates the process, the next launch starts a new run.
 
 # Prerequisites
 
@@ -75,7 +75,7 @@ Either player can pause the game. Folding the phone holds the score on the cover
 
 On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.4.1/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
 
-To update later, tap **Update** on the starting field. The first time, Android opens a settings screen where you allow installs from Road Crossing. The game closes when the update finishes. Open it again to play.
+To update later, pause, tap **Check for updates** and then **Update to** the new version. The first time, Android opens a settings screen where you allow installs from Road Crossing. The game closes when the update finishes. Open it again to play.
 
 For USB installation, enable USB debugging and set `SERIAL` to the device ID shown by `adb devices`. From the download directory, run
 

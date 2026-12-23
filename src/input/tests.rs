@@ -39,7 +39,7 @@ fn whole_surface_including_score_is_live_except_for_the_pause_rect() {
     tap(&mut s, x + 1., y + 1.);
     assert_eq!(s.game.mode, Mode::Pause);
     assert!(!s.animate());
-    tap(&mut s, 200., 360.);
+    tap(&mut s, 200., 300.);
     assert!(s.can_leave() && s.animate());
 }
 
@@ -92,7 +92,7 @@ fn interruption_discards_input_and_elapsed_time_including_countdown() {
     point(&mut s, 0, 350., 300., 100);
     s.handle(Event::Focus(false));
     s.advance(60000);
-    tap(&mut s, 200., 360.);
+    tap(&mut s, 200., 300.);
     s.handle(Event::Focus(true));
     point(&mut s, 1, 350., 300., 150);
     assert_eq!(
@@ -104,7 +104,7 @@ fn interruption_discards_input_and_elapsed_time_including_countdown() {
     s.handle(Event::Focus(false));
     s.handle(Event::Focus(true));
     assert_eq!(s.game.mode, Mode::Pause);
-    tap(&mut s, 200., 360.);
+    tap(&mut s, 200., 300.);
     s.advance(2900);
     point(&mut s, 0, 100., 100., 0);
     s.advance(150);
@@ -119,16 +119,16 @@ fn pause_sound_confirmation_and_fresh_retry() {
     tap(&mut s, 150., 300.);
     s.advance(300);
     s.handle(Event::Back);
-    tap(&mut s, 200., 420.);
+    tap(&mut s, 200., 360.);
     assert!(s.game.settings.muted);
-    tap(&mut s, 200., 480.);
+    tap(&mut s, 200., 420.);
     assert_eq!(s.game.mode, Mode::Confirm);
     tap(&mut s, 200., 420.);
     assert_eq!((s.game.mode, s.game.score), (Mode::Pause, 1));
-    tap(&mut s, 200., 480.);
+    tap(&mut s, 200., 420.);
     s.handle(Event::Back);
     assert_eq!(s.game.mode, Mode::Pause);
-    tap(&mut s, 200., 480.);
+    tap(&mut s, 200., 420.);
     tap(&mut s, 200., 480.);
     assert_eq!((s.game.mode, s.game.score), (Mode::Play, 0));
     assert!(s.game.settings.muted);
@@ -200,12 +200,13 @@ fn buffered_down_swipes_return_to_the_start_without_farming_points() {
 }
 
 fn header_taps(s: &mut Session, count: usize) {
+    let header = if s.game.mode == Mode::Pause {
+        s.layout.pause_header()
+    } else {
+        s.layout.menu_header()
+    };
     for _ in 0..count {
-        tap(
-            s,
-            s.layout.w / 2.,
-            s.layout.h / 2. - 80. * s.layout.menu_scale(),
-        );
+        tap(s, s.layout.w / 2., header.1 + header.3 / 2.);
     }
 }
 
@@ -234,7 +235,8 @@ fn five_paused_header_taps_toggle_only_the_current_session() {
         assert_eq!((s.game.score, s.game.y), (1, 1.));
         let restart_y = s.layout.button(2).1 + 5.;
         s.handle(Event::Back);
-        tap(&mut s, width / 2., restart_y);
+        let restart = s.layout.pause_row(2).1 + 5.;
+        tap(&mut s, width / 2., restart);
         header_taps(&mut s, 5);
         assert!(s.game.bloody && s.game.mode == Mode::Confirm);
         tap(&mut s, width / 2., restart_y);
@@ -258,7 +260,7 @@ fn interrupted_header_taps_never_count_toward_an_unlock() {
         header_taps(&mut s, 4);
         match interrupt {
             0 => tap(&mut s, 15., 280.),
-            1 => tap(&mut s, 200., 420.),
+            1 => tap(&mut s, 200., 360.),
             2 => {
                 s.handle(Event::Back);
                 s.handle(Event::Back);
@@ -268,17 +270,17 @@ fn interrupted_header_taps_never_count_toward_an_unlock() {
                 s.handle(Event::Focus(true));
             }
             4..=6 => {
-                point(&mut s, 0, 200., 280., 0);
+                point(&mut s, 0, 200., 220., 0);
                 match interrupt {
-                    4 => point(&mut s, 3, 200., 280., 45),
-                    5 => point(&mut s, 2, 224., 280., 45),
-                    _ => point(&mut s, 1, 200., 280., 251),
+                    4 => point(&mut s, 3, 200., 220., 45),
+                    5 => point(&mut s, 2, 224., 220., 45),
+                    _ => point(&mut s, 1, 200., 220., 251),
                 }
-                point(&mut s, 1, 200., 280., 80);
+                point(&mut s, 1, 200., 220., 80);
             }
             _ => {
-                point(&mut s, 0, 200., 310., 0);
-                point(&mut s, 1, 200., 314., 80);
+                point(&mut s, 0, 200., 251., 0);
+                point(&mut s, 1, 200., 255., 80);
             }
         }
         header_taps(&mut s, 4);

@@ -13,7 +13,9 @@ fn session(w: f64, h: f64, state: State) -> Session {
     s
 }
 fn open(s: &mut Session) {
-    let Rect(x, y, w, h) = s.layout.update();
+    tap(s, s.layout.update());
+}
+fn tap(s: &mut Session, Rect(x, y, w, h): Rect) {
     for phase in [Phase::Down, Phase::Up] {
         s.handle(Event::Touch(Touch {
             id: 0,
@@ -101,4 +103,41 @@ fn the_progress_bar_follows_the_download() {
     let filled = [0, 4_000_000, 8_000_000, 9_000_000].map(gold);
     assert!(filled[0] < filled[1] && filled[1] < filled[2]);
     assert_eq!(filled[2], filled[3]);
+}
+
+#[test]
+fn the_pause_menu_shows_every_answer_and_the_card_replaces_it() {
+    let mut s = session(412., 892., State::Idle);
+    s.game.pause();
+    let frames = [
+        State::Idle,
+        State::Checking,
+        State::Current,
+        State::Unreachable,
+        offer("• One".into()),
+    ]
+    .map(|state| {
+        s.handle(Event::Update(state));
+        draw(&s)
+    });
+    // Only the last row of the menu ever changes.
+    let Rect(_, y, _, h) = s.layout.pause_row(3);
+    for pair in frames.windows(2) {
+        let [a, b] = [0, 1].map(|i| pair[i].chunks(412 * 4));
+        let changed: Vec<_> = a
+            .zip(b)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(row, _)| row as f64)
+            .collect();
+        assert!(!changed.is_empty());
+        assert!(changed.iter().all(|v| *v >= y - 1. && *v <= y + h + 6.));
+    }
+    // The shorter card leaves nothing of the menu above it.
+    let top = |frame: &[u8]| rows(frame, 412, INK).unwrap().0;
+    let menu = top(&frames[0]);
+    let button = s.layout.pause_row(3);
+    tap(&mut s, button);
+    assert!(s.updates.is_open());
+    assert!(top(&draw(&s)) > menu);
 }

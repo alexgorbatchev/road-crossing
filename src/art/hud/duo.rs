@@ -181,7 +181,7 @@ impl Canvas<'_> {
                     if coop { "Co-op paused" } else { "Race paused" },
                     g.bloody,
                 );
-                self.pause_controls(l, g.settings.muted);
+                self.pause_controls([l.button(0), l.button(1)], g.settings.muted);
                 self.button(l, 2, "EXIT TO SOLO", INK, Symbol::Back);
             }
             Confirm => {
@@ -234,12 +234,26 @@ impl Canvas<'_> {
         detail: &str,
         accent: Color,
     ) {
-        let r = self.logical(l.button(i));
+        self.double_button(l.button(i), (title, 0.34), detail, accent, Symbol::Play)
+    }
+
+    /// A control with a line of detail under its title, whose size is a share
+    /// of the control's height.
+    pub(super) fn double_button(
+        &mut self,
+        r: Rect,
+        (title, size): (&str, f64),
+        detail: &str,
+        accent: Color,
+        icon: Symbol,
+    ) {
+        let r = self.logical(r);
         let Rect(x, y, w, h) = r;
+        let fg = if accent == INK { CREAM } else { INK };
         self.panel(r, 12., accent);
-        self.symbol(x + 21., y + h * 0.5, Symbol::Play, INK);
-        self.label(186., y + h * 0.32, h * 0.34, w - 52., title, INK);
-        self.label(186., y + h * 0.73, h * 0.211, w - 52., detail, INK);
+        self.symbol(x + 21., y + h * 0.5, icon, fg);
+        self.label(186., y + h * 0.32, h * size, w - 52., title, fg);
+        self.label(186., y + h * 0.73, h * 0.211, w - 52., detail, fg);
     }
 
     pub(super) fn team_numbers(&mut self, g: &Game, y: f64, notice: Option<TeamNotice>) {

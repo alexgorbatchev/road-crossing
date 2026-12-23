@@ -202,7 +202,7 @@ impl Canvas<'_> {
             self.button(l, 2, "BACK TO CROSSING", GOLD, Symbol::Back);
         } else {
             self.menu_card(l, "On a break", true);
-            self.pause_controls(l, hunt.stage.settings.muted);
+            self.pause_controls([l.button(0), l.button(1)], hunt.stage.settings.muted);
             self.button(l, 2, "QUIT DRIVING", INK, Symbol::Back);
         }
     }

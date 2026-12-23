@@ -1,6 +1,5 @@
 //! The update button and its card.
 use super::*;
-use crate::update::Updates;
 
 const CAP: f64 = 10.2;
 const LEADING: f64 = 18.;
@@ -59,20 +58,12 @@ fn offsets(lines: &[Line]) -> Vec<f64> {
 }
 
 impl Canvas<'_> {
-    pub(in crate::art) fn update_hud(&mut self, updates: &Updates, l: Layout) {
-        if updates.is_open() {
-            self.update_card(updates, l);
-            return;
-        }
+    pub(super) fn update_button(&mut self, l: Layout) {
         let Rect(x, y, w, h) = self.logical(l.update());
         let h = h.min(41.);
         self.panel(Rect(x, y, w, h), 11., MINT);
         let mid = y + h * 0.5;
-        let arrow = x + 18.;
-        self.line(&[(arrow, mid - 7.), (arrow, mid + 3.)], 2.4, INK);
-        let head = [(arrow - 4.5, mid - 1.), (arrow, mid + 3.5)];
-        self.line(&[head[0], head[1], (arrow + 4.5, mid - 1.)], 2.4, INK);
-        self.line(&[(arrow - 6., mid + 8.), (arrow + 6., mid + 8.)], 2.4, INK);
+        self.symbol(x + 18., mid, Symbol::Download, INK);
         let left = x + 30.;
         self.label(
             left + (x + w - 11. - left) * 0.5,
@@ -84,7 +75,7 @@ impl Canvas<'_> {
         );
     }
 
-    fn update_card(&mut self, updates: &Updates, l: Layout) {
+    pub(super) fn update_card(&mut self, updates: &Updates, l: Layout) {
         let card = updates.card();
         self.dim(0., self.height, 135);
         let unit = self.scale * l.menu_scale();

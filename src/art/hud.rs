@@ -2,7 +2,11 @@ mod duo;
 mod report;
 mod update;
 use super::*;
-use crate::game::{Cause, Mode, Role};
+use crate::{
+    game::{Cause, Mode, Role},
+    input::ROW,
+    update::Updates,
+};
 use tiny_skia::{LineCap, LineJoin, Stroke};
 
 const MINT: Color = 0x76ebd0;
@@ -168,6 +172,7 @@ enum Symbol {
     Back,
     Speaker(bool),
     Restart,
+    Download,
 }
 
 impl Canvas<'_> {
@@ -249,6 +254,15 @@ impl Canvas<'_> {
                     }
                 }
             }
+            Symbol::Download => {
+                self.line(&[(x, y - 7.), (x, y + 3.)], 2.4, c);
+                self.line(
+                    &[(x - 4.5, y - 1.), (x, y + 3.5), (x + 4.5, y - 1.)],
+                    2.4,
+                    c,
+                );
+                self.line(&[(x - 6., y + 8.), (x + 6., y + 8.)], 2.4, c)
+            }
             Symbol::Restart => {
                 let arc: [_; 16] = std::array::from_fn(|i| {
                     let angle = -2.32 + i as f64 * 0.325;
@@ -272,7 +286,10 @@ impl Canvas<'_> {
         )
     }
     fn button(&mut self, l: Layout, i: usize, s: &str, c: Color, icon: Symbol) {
-        let r = self.logical(l.button(i));
+        self.button_at(l.button(i), s, c, icon)
+    }
+    fn button_at(&mut self, r: Rect, s: &str, c: Color, icon: Symbol) {
+        let r = self.logical(r);
         let mid = r.1 + r.3 * 0.5;
         let fg = if c == INK { CREAM } else { INK };
         self.panel(r, 12., c);
@@ -508,7 +525,7 @@ impl Canvas<'_> {
             }
         }
     }
-    pub(super) fn hud(&mut self, g: &Game, l: Layout) {
+    pub(super) fn hud(&mut self, g: &Game, l: Layout, updates: &Updates) {
         let depth = l.bottom * self.scale;
         self.system_bars(l, l.supports_duo());
         let pause = self.logical(l.pause());
@@ -530,6 +547,15 @@ impl Canvas<'_> {
                 self.nine_lives_switch(g, self.logical(l.nine_lives()));
             }
             self.live(g, pause, depth);
+            if updates.is_open() {
+                self.update_card(updates, l);
+            } else if !g.started && updates.is_offered() {
+                self.update_button(l);
+            }
+            return;
+        }
+        if updates.is_open() {
+            self.update_card(updates, l);
             return;
         }
         if matches!(g.mode, Mode::Impact(..)) {
@@ -559,8 +585,10 @@ impl Canvas<'_> {
                 self.delivered(g, l);
                 return;
             }
-            Mode::Pause if g.bloody => "Bloody mode",
-            Mode::Pause => "Paused",
+            Mode::Pause => {
+                self.pause_menu(g, l, updates);
+                return;
+            }
             Mode::Confirm => "Restart?",
             Mode::Result(Cause::Drift) => "Swept away",
             Mode::Result(Cause::Traffic) => "Hit in traffic",
@@ -570,10 +598,6 @@ impl Canvas<'_> {
         };
         self.menu_card(l, title, g.bloody);
         match g.mode {
-            Mode::Pause => {
-                self.pause_controls(l, g.settings.muted);
-                self.button(l, 2, "RESTART", INK, Symbol::Restart)
-            }
             Mode::Confirm => {
                 self.label(
                     180.,
@@ -619,11 +643,27 @@ impl Canvas<'_> {
         }
     }
 
-    fn pause_controls(&mut self, l: Layout, muted: bool) {
-        self.button(l, 0, "RESUME", GOLD, Symbol::Play);
-        self.button(
-            l,
-            1,
+    fn pause_menu(&mut self, g: &Game, l: Layout, updates: &Updates) {
+        let title = if g.bloody { "Bloody mode" } else { "Paused" };
+        self.tall_card(l, title, g.bloody, ROW);
+        self.pause_controls([l.pause_row(0), l.pause_row(1)], g.settings.muted);
+        self.button_at(l.pause_row(2), "RESTART", INK, Symbol::Restart);
+        let entry = updates.entry();
+        let color = if entry.offered { MINT } else { INK };
+        self.double_button(
+            l.pause_row(3),
+            // Small enough that every answer fits at the same size.
+            (&entry.title, 0.245),
+            &entry.detail,
+            color,
+            Symbol::Download,
+        );
+    }
+
+    fn pause_controls(&mut self, [resume, sound]: [Rect; 2], muted: bool) {
+        self.button_at(resume, "RESUME", GOLD, Symbol::Play);
+        self.button_at(
+            sound,
             if muted { "SOUND OFF" } else { "SOUND ON" },
             MINT,
             Symbol::Speaker(muted),

@@ -16,11 +16,11 @@ mod typeface;
 mod vehicles;
 mod world;
 
-use crate::update::Updates;
 use crate::{
     game::{Cause, Game, Mode},
     hunt::Hunt,
     input::{Duo, DuoMode, Layout, Rect, Session},
+    update::Updates,
 };
 use model::{Model, Pose};
 use stamp::Figure;
@@ -106,11 +106,9 @@ struct Canvas<'a> {
 /// How close the killcam gets.
 const CLOSE_UP: f64 = 1.85;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 enum View<'a> {
-    #[default]
-    Solo,
-    Offer(&'a Updates),
+    Solo(&'a Updates),
     Killcam,
     Hunt(&'a Hunt),
     Duo(&'a Duo, usize, bool),
@@ -167,7 +165,7 @@ impl Renderer {
     /// Render directly into a reused internal BGRA framebuffer and return a
     /// borrowed slice, avoiding per-frame full-screen heap allocations.
     pub fn frame(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> &[u8] {
-        self.frame_with_hud(g, layout, w, h, View::Solo)
+        self.frame_with_hud(g, layout, w, h, View::Solo(&Updates::default()))
     }
 
     /// Each board has a separate cache and renders at its actual pixel width.
@@ -177,8 +175,7 @@ impl Renderer {
             let view = match &session.hunt {
                 Some(hunt) => View::Hunt(hunt),
                 None if session.replay.is_some() => View::Killcam,
-                None if session.offers_update() => View::Offer(&session.updates),
-                None => View::Solo,
+                None => View::Solo(&session.updates),
             };
             return self.frame_with_hud(session.solo_view(), layout, w, h, view);
         };
@@ -212,7 +209,7 @@ impl Renderer {
 
     /// Render directly into a fresh owned BGRA `Vec<u8>` with no extra copy.
     pub fn render(&mut self, g: &Game, layout: Layout, w: u32, h: u32) -> Vec<u8> {
-        self.render_into_pixmap(g, layout, w, h, None, View::Solo)
+        self.render_into_pixmap(g, layout, w, h, None, View::Solo(&Updates::default()))
             .take()
     }
 
@@ -319,11 +316,7 @@ impl Renderer {
             View::Duo(duo, side, unfolded) => c.duo_hud(duo, side, layout, unfolded),
             View::Hunt(hunt) => c.hunt_hud(hunt, layout),
             View::Killcam => c.killcam_hud(layout),
-            View::Offer(updates) => {
-                c.hud(g, layout);
-                c.update_hud(updates, layout);
-            }
-            View::Solo => c.hud(g, layout),
+            View::Solo(updates) => c.hud(g, layout, updates),
         }
 
         let mut list = c.record.take().unwrap();
