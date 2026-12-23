@@ -1,6 +1,6 @@
-`Road Crossing` is an Android game for quick, one-handed runs or a two-player race on an unfolded phone. Guide a fox courier across traffic, rivers and railways. The game began as a hackweek challenge at an SF AI meetup.
+`Road Crossing` is an Android game for quick, one-handed runs. Guide a fox courier across traffic, rivers and railways. Unfold your phone to team up with a rabbit or race another fox. The game began as a hackweek challenge at an SF AI meetup.
 
-**[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.1.0/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.1.0](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.1.0)
+**[Download for Android (ARM64 APK)](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.2.0/road-crossing-arm64-v8a.apk)** · Android 8.0 or later · [Release notes for 1.2.0](https://github.com/alexgorbatchev/road-crossing/releases/tag/v1.2.0)
 
 <p>
   <a href="docs/screenshots/traffic.png"><img src="docs/screenshots/traffic.png" width="32%" alt="The fox waits on the grass as cars and vans pass on the first road"></a>
@@ -37,7 +37,7 @@ Some borrow the whole road and river. Others borrow a single crossing, like the 
 - **Play anywhere on the field.** Tap to hop forward or swipe in any of four directions. Keep your thumb away from the next hazard.
 - **Read the traffic.** Watch the gaps, ride moving logs and wait for trains to clear. Lights and arrows carry the warnings when sound is off.
 - **Beat your own record.** Each new row reached safely scores one point. Retry gives you a fresh course and keeps your best.
-- **Race a friend.** Unfold the phone and tap **2 Players** before the first hop. Each player taps their half when ready. After the countdown, tap or swipe on your own side. Both foxes face the same traffic.
+- **Play together.** On a large, nearly square screen, tap **2 Players** before the first hop. Choose **Co-op** to share a course or **Race** to compete side by side.
 
 # How It Works
 
@@ -49,9 +49,13 @@ Some borrow the whole road and river. Others borrow a single crossing, like the 
 
 ## Two players on one screen
 
-Play side by side with one life each. The highest safe row wins. If one fox is out, the other can keep going until they beat that score or lose their own life. Equal final scores are a draw. Tap **Rematch** for a new course or **Solo** to return to the starting bank. Your solo best stays separate.
+Each player taps their half when ready. After the countdown, tap or swipe on your own half. Your controls stay on that side even when the characters swap places.
 
-Either player can pause both boards. Folding the phone holds the scores on the cover screen. Unfold and tap **Resume** to continue. Solo is the default on every screen. The race option appears on a large, nearly square window, including the inner display of a Pixel Pro Fold.
+**Co-op** pairs a fox on the left controls with a rabbit on the right. You share one life and earn a point for each new row both of you have reached safely. You can ride the same log. If you get too far apart, the game asks the leader to wait on the bank. Tap **Try Again** after a loss for a fresh course.
+
+**Race** gives each fox a separate board and one life. Both see the same traffic. The highest safe row wins. If one fox is out, the other can keep going until they beat that score or lose their own life. Equal final scores are a draw. Tap **Rematch** for a new race.
+
+Either player can pause the game. Folding the phone holds the score on the cover screen. Unfold and tap **Resume** to continue. **Solo** returns to the starting bank. Your solo best stays separate.
 
 # How it Really Works
 
@@ -67,7 +71,7 @@ Either player can pause both boards. Folding the phone holds the scores on the c
 
 # Installation
 
-On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.1.0/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
+On an ARM64 phone, [download the APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.2.0/road-crossing-arm64-v8a.apk), open it and tap **Install**. If Android asks, allow your browser or file manager to install the app.
 
 For USB installation, enable USB debugging and set `SERIAL` to the device ID shown by `adb devices`. From the download directory, run
 
@@ -75,7 +79,7 @@ For USB installation, enable USB debugging and set `SERIAL` to the device ID sho
 adb -s "$SERIAL" install -r road-crossing-arm64-v8a.apk
 ```
 
-For an emulator, [download the x86_64 APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.1.0/road-crossing-x86_64.apk) and use the emulator's serial number.
+For an emulator, [download the x86_64 APK](https://github.com/alexgorbatchev/road-crossing/releases/download/v1.2.0/road-crossing-x86_64.apk) and use the emulator's serial number.
 
 ```sh
 adb -s "$SERIAL" install -r road-crossing-x86_64.apk
