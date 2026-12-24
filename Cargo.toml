@@ -11,7 +11,7 @@ version-code = 15
 [dependencies]
 bytemuck = "1"
 euclid = "0.22"
-gpui-mobile-updater = { git = "https://github.com/alexgorbatchev/gpui-mobile-updater", rev = "e48c2d72959e05a4099e926bcf993619c80d6acf" }
+gpui-mobile-updater = { git = "https://github.com/alexgorbatchev/gpui-mobile-updater", rev = "741e123a3b4b42f5488afd339ad7e96d530549e8" }
 rayon-core = "1"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"

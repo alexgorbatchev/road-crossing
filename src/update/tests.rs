@@ -7,7 +7,7 @@ use crate::{
 fn release() -> Update {
     Update {
         version: "1.5.0".into(),
-        notes: "• Foxes look both ways".into(),
+        notes: Notes::parse("• Foxes look both ways"),
         size: 8_000_000,
     }
 }
@@ -143,11 +143,11 @@ fn each_step_has_its_own_words_and_printable_text() {
         State::Confirming(release()),
         State::Permission(release()),
         State::Available(Update {
-            notes: "“Don’t”\u{a0}look – 2×… 🦊\n• Second".into(),
+            notes: Notes::parse("“Don’t”\u{a0}look – 2×… 🦊\n• Second"),
             ..release()
         }),
         State::Available(Update {
-            notes: " ".into(),
+            notes: None,
             ..release()
         }),
     ]);

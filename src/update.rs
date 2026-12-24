@@ -2,7 +2,7 @@
 //! game never checks by itself. An update runs only while its card is open, so
 //! Android never closes the game without the player's say.
 use crate::input::Action;
-pub use gpui_mobile_updater::{Reason, State, Update};
+pub use gpui_mobile_updater::{Notes, Reason, State, Update};
 
 /// What the player asked the updater to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,11 +152,9 @@ impl Updates {
                 card(String::new(), "", None, None)
             }
             State::Available(u) => {
-                let notes = u.notes.trim();
-                let notes = if notes.is_empty() {
-                    "A new version is ready."
-                } else {
-                    notes
+                let notes = match &u.notes {
+                    Some(notes) => notes.to_string(),
+                    None => "A new version is ready.".into(),
                 };
                 let end = if self.during_run {
                     "\nUpdating ends this run."

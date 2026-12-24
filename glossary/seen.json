@@ -219,16 +219,16 @@
   },
   "U05": {
     "src/art/hud/update.rs#fn update_card(": "4c0a486c1820",
-    "src/update.rs#pub fn card(": "f02a6f155ed8"
+    "src/update.rs#pub fn card(": "4e2a6ce98747"
   },
   "U06": {
     "src/art/hud/update.rs#fn update_card(": "4c0a486c1820"
   },
   "U07": {
-    "src/update.rs#pub fn card(": "f02a6f155ed8"
+    "src/update.rs#pub fn card(": "4e2a6ce98747"
   },
   "U08": {
-    "src/update.rs#pub fn card(": "f02a6f155ed8"
+    "src/update.rs#pub fn card(": "4e2a6ce98747"
   },
   "W01": {
     "src/art/bank.rs#fn meadow(": "f6fa6bdd7bd4"

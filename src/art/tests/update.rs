@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     input::{Event, Phase, Session, Touch},
-    update::{State, Update},
+    update::{Notes, State, Update},
 };
 
 fn session(w: f64, h: f64, state: State) -> Session {
@@ -39,10 +39,10 @@ fn rows(frame: &[u8], w: usize, color: Color) -> Option<(usize, usize)> {
         rows.iter().rposition(|x| *x)?,
     ))
 }
-fn offer(notes: String) -> State {
+fn offer(notes: &str) -> State {
     State::Available(Update {
         version: "1.5.0".into(),
-        notes,
+        notes: Notes::parse(notes),
         size: 8_000_000,
     })
 }
@@ -50,7 +50,7 @@ fn offer(notes: String) -> State {
 #[test]
 fn the_offer_only_adds_a_button_until_it_is_opened() {
     let plain = draw(&session(412., 892., State::Idle));
-    let mut s = session(412., 892., offer("• One".into()));
+    let mut s = session(412., 892., offer("• One"));
     let button = draw(&s);
     let Rect(x, y, w, h) = s.layout.update();
     let mut changed = 0;
@@ -78,7 +78,7 @@ fn long_notes_grow_the_card_without_leaving_the_screen() {
     for (w, h) in [(320., 489.), (412., 892.), (791., 820.)] {
         let mut tops = vec![];
         for count in [1, 6, 60] {
-            let mut s = session(w, h, offer(note.repeat(count)));
+            let mut s = session(w, h, offer(&note.repeat(count)));
             open(&mut s);
             let (top, bottom) = rows(&draw(&s), w as usize, CREAM).unwrap();
             assert!(top as f64 > s.layout.top && (bottom as f64) < h - s.layout.bottom);
@@ -114,7 +114,7 @@ fn the_pause_menu_shows_every_answer_and_the_card_replaces_it() {
         State::Checking,
         State::Current,
         State::Unreachable,
-        offer("• One".into()),
+        offer("• One"),
     ]
     .map(|state| {
         s.handle(Event::Update(state));

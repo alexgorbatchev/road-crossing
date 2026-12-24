@@ -3,7 +3,7 @@ use super::*;
 use Direction::{Down, Left, Right, Up};
 use road_crossing::{
     input::DuoStage,
-    update::{Reason, Update},
+    update::{Notes, Reason, Update},
 };
 
 pub type Scene = fn(Option<Film>) -> Outcome<Set>;
@@ -37,7 +37,9 @@ fn paused() -> Outcome<Set> {
 fn offer() -> Update {
     Update {
         version: "9.9.9".into(),
-        notes: "- Logs float a little higher.\n- Trains ring twice before they arrive.".into(),
+        notes: Notes::parse(
+            "• Logs float a little higher.\n• Trains ring twice before they arrive.",
+        ),
         size: 8_000_000,
     }
 }
