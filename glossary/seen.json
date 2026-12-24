@@ -1,0 +1,289 @@
+{
+  "B01": {
+    "src/art/hud.rs#fn bloody_trim(": "c491273a7c41"
+  },
+  "B02": {
+    "src/art/hud.rs#fn pause_button(": "f5d2b8f8b4b2"
+  },
+  "B03": {
+    "src/art/hud/report.rs#fn nine_lives_switch(": "bcd8317bc446"
+  },
+  "B04": {
+    "src/art/hud.rs#fn numbers(": "bcf9c11cf6d2"
+  },
+  "B05": {
+    "src/art/haunt.rs#fn bodies(": "b41f747f24b8",
+    "src/course/jam.rs": "c1cfb42f4991"
+  },
+  "B06": {
+    "src/art/hud/report.rs#fn delivered(": "ed0aa1e1ee19"
+  },
+  "B07": {
+    "src/art/haunt.rs#fn chalk(": "744d793b416f"
+  },
+  "B08": {
+    "src/art/haunt.rs#fn crosses(": "ce96cd2d354b"
+  },
+  "B09": {
+    "src/art/haunt.rs#fn wreath(": "d88f0aebb8f5"
+  },
+  "B10": {
+    "src/art/haunt.rs#fn fin(": "63bb33e29312"
+  },
+  "B11": {
+    "src/art/haunt.rs#fn leviathan(": "c6b0aa834bad"
+  },
+  "B12": {
+    "src/art/courier.rs#fn bandage(": "72acbf0309d6",
+    "src/art/haunt.rs#fn wound(": "8d0ab3bf2652"
+  },
+  "B13": {
+    "src/art/haunt.rs#fn paw_prints(": "803771cfae14"
+  },
+  "B14": {
+    "src/art/blood.rs#fn spill(": "aa7f6ef88c0d",
+    "src/art/blood.rs#fn bloody_impact(": "f544236a8dd6"
+  },
+  "B15": {
+    "src/art/hud/report.rs#fn report(": "aad1c1c3400a"
+  },
+  "B16": {
+    "src/art/hud/report.rs#fn killcam_hud(": "7026aeba2cac"
+  },
+  "B17": {
+    "src/art/hud/report.rs#fn hunt_hud(": "f1e2e063ce11"
+  },
+  "B18": {
+    "src/art/hud/report.rs#fn pedal(": "5bd9de09166d"
+  },
+  "B19": {
+    "src/art/hud/report.rs#fn hunt_hud(": "f1e2e063ce11"
+  },
+  "B20": {
+    "src/art/hud/duo.rs#fn team_numbers(": "4f92ffad8520",
+    "src/art/haunt.rs#fn pool(": "ae9b7df6beb0"
+  },
+  "B21": {
+    "src/art/haunt.rs#fn resting_place(": "948af163e9f8",
+    "src/input/duo.rs#fn rescue(": "4bad7bf6ac2c"
+  },
+  "C01": {
+    "src/art/courier.rs#fn draw_figure(": "17a3042548a6"
+  },
+  "C02": {
+    "src/art/courier.rs#fn turn(": "99c3b76c87fd",
+    "src/game.rs#pub fn height(": "cd3fb9b22937"
+  },
+  "C03": {
+    "src/game.rs#pub(crate) fn command_with(": "d1274da93807"
+  },
+  "C04": {
+    "src/art/courier.rs#fn courier(": "041b82352087",
+    "src/game.rs#fn vehicle_contact(": "7fdc8ccf7eca"
+  },
+  "C05": {
+    "src/art/river.rs#fn lift(": "7c9bfa88e40a",
+    "src/art/river.rs#fn raft(": "8f7ae8e59613"
+  },
+  "C06": {
+    "src/game.rs#pub fn camera(": "0abd70c7a4d9"
+  },
+  "C07": {
+    "src/art/courier.rs#fn impact(": "e916815edb97"
+  },
+  "C08": {
+    "src/art/courier.rs#fn impact(": "e916815edb97"
+  },
+  "M01": {
+    "src/art/hud.rs#fn pause_menu(": "4aec8b73ee42",
+    "src/art/hud.rs#fn tall_card(": "6a55e50fe58e"
+  },
+  "M02": {
+    "src/art/hud.rs#fn tall_card(": "6a55e50fe58e"
+  },
+  "M03": {
+    "src/art/hud.rs#fn pause_controls(": "61a0e6206841",
+    "src/art/hud.rs#fn symbol(": "f8fc9fe3497a"
+  },
+  "M04": {
+    "src/art/hud/report.rs#fn half_button(": "8ab8a119313d"
+  },
+  "M05": {
+    "src/art/hud.rs#Mode::Confirm => \"Restart?\"": "1ec6eb9a46c9"
+  },
+  "M06": {
+    "src/art/hud.rs#fn hud(": "7d54f418c74a"
+  },
+  "M07": {
+    "src/art/hud.rs#fn hud(": "7d54f418c74a"
+  },
+  "S01": {
+    "src/art/hud.rs#fn score_panel(": "2fd0be3aab5c"
+  },
+  "S02": {
+    "src/art/hud.rs#fn numbers(": "bcf9c11cf6d2"
+  },
+  "S03": {
+    "src/art/hud.rs#fn numbers(": "bcf9c11cf6d2",
+    "src/game.rs#if self.role == Role::Solo && self.lives.is_none()": "c4734fc8351f"
+  },
+  "S04": {
+    "src/art/hud.rs#fn pause_button(": "f5d2b8f8b4b2"
+  },
+  "S05": {
+    "src/art/hud.rs#fn live(": "499619091c62"
+  },
+  "S06": {
+    "src/art/hud.rs#fn live(": "499619091c62"
+  },
+  "S07": {
+    "src/art/hud.rs#fn countdown(": "f10db8351acc"
+  },
+  "S08": {
+    "src/art/hud.rs#fn system_bars(": "12ba09208a5a"
+  },
+  "T01": {
+    "src/art/hud.rs#fn hud(": "7d54f418c74a"
+  },
+  "T02": {
+    "src/art/hud.rs#fn hud(": "7d54f418c74a",
+    "src/art/hud/duo.rs#fn mode_button(": "d52751680a45"
+  },
+  "T03": {
+    "src/art/hud/duo.rs#fn team_lobby(": "ceb6529a5c88"
+  },
+  "T04": {
+    "src/art/hud/duo.rs#fn team_lobby(": "ceb6529a5c88"
+  },
+  "T05": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T06": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T07": {
+    "src/art/hud/duo.rs#fn team_numbers(": "4f92ffad8520"
+  },
+  "T08": {
+    "src/art/hud/duo.rs#fn team_numbers(": "4f92ffad8520",
+    "src/game.rs#fn can_cross(": "498ff18365a0"
+  },
+  "T09": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T10": {
+    "src/art/rabbit.rs#fn head(": "e5a016214f54",
+    "src/art/rabbit.rs#fn tail(": "1786e38f604d"
+  },
+  "T11": {
+    "src/art/pool.rs#fn reveal_behind_traffic(": "b5ddcaaf707e"
+  },
+  "T12": {
+    "src/art/hud/duo.rs#fn race_numbers(": "70936d8f283f"
+  },
+  "T13": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T14": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T15": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T16": {
+    "src/art/hud/duo.rs#fn standings(": "b0c167266e51",
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T17": {
+    "src/art/hud/duo.rs#fn team_score(": "1f619a3708cb",
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T18": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "T19": {
+    "src/art/hud/duo.rs#fn duo_hud(": "d7cf78424777"
+  },
+  "U01": {
+    "src/art/hud/duo.rs#fn double_button(": "fb897eb5863a",
+    "src/update.rs#pub fn entry(": "9a8585c5cfc3"
+  },
+  "U02": {
+    "src/update.rs#pub fn entry(": "9a8585c5cfc3"
+  },
+  "U03": {
+    "src/update.rs#pub fn entry(": "9a8585c5cfc3"
+  },
+  "U04": {
+    "src/art/hud/update.rs#fn update_button(": "51302418e7ec"
+  },
+  "U05": {
+    "src/art/hud/update.rs#fn update_card(": "4c0a486c1820",
+    "src/update.rs#pub fn card(": "f02a6f155ed8"
+  },
+  "U06": {
+    "src/art/hud/update.rs#fn update_card(": "4c0a486c1820"
+  },
+  "U07": {
+    "src/update.rs#pub fn card(": "f02a6f155ed8"
+  },
+  "U08": {
+    "src/update.rs#pub fn card(": "f02a6f155ed8"
+  },
+  "W01": {
+    "src/art/bank.rs#fn meadow(": "f6fa6bdd7bd4"
+  },
+  "W02": {
+    "src/art/bank.rs#fn plant(": "35bc31d958c6",
+    "src/art/world.rs#fn terrain(": "93aee50742fb"
+  },
+  "W03": {
+    "src/art/bank.rs#fn boulders(": "e9f3b843cb50",
+    "src/art/bank.rs#fn plant(": "35bc31d958c6"
+  },
+  "W04": {
+    "src/art/world.rs#fn terrain(": "93aee50742fb"
+  },
+  "W05": {
+    "src/art/vehicles.rs#fn compact(": "defd1052a0db"
+  },
+  "W06": {
+    "src/art/vehicles.rs#fn van(": "cd88f03a47b9"
+  },
+  "W07": {
+    "src/art/river.rs#fn current(": "35f90059bc15"
+  },
+  "W08": {
+    "src/art/river.rs#fn timber(": "04b648931c61"
+  },
+  "W09": {
+    "src/art/river.rs#fn stone(": "4993583a8575"
+  },
+  "W10": {
+    "src/art/world.rs#fn sleepers(": "cfdcc29e9a1e",
+    "src/art/world.rs#fn rails(": "0c7ebe98b7ef"
+  },
+  "W11": {
+    "src/art/world.rs#fn post(": "3770a2647fda",
+    "src/art/world.rs#fn signal(": "5d308f204dd5"
+  },
+  "W12": {
+    "src/art/world.rs#fn rails(": "0c7ebe98b7ef",
+    "src/art/world.rs#fn signal(": "5d308f204dd5"
+  },
+  "W13": {
+    "src/art/world.rs#fn track_sign(": "46d3709a37bb"
+  },
+  "W14": {
+    "src/art/vehicles.rs#fn express(": "e1a5787d062e",
+    "src/art/world.rs#fn rails(": "0c7ebe98b7ef"
+  },
+  "W15": {
+    "src/art/world.rs#fn direction_sign(": "caec96f260ee"
+  },
+  "shared": {
+    "src/art/typeface.rs": "8edd40160750",
+    "src/art/model.rs": "55f406b6c216",
+    "src/art/mod.rs": "65d157d710dc"
+  }
+}

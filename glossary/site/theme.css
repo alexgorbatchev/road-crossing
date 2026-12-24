@@ -1,0 +1,25 @@
+/* This file belongs to the project: change it to suit the application, with a value for both themes.
+   Everything else on the page comes from glossary.css, which updates replace. */
+@font-face {
+  font-family: "Fredoka";
+  src: url("fredoka.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+/* The game's ink, cream, gold and mint. */
+:root {
+  --ink: light-dark(#17304c, #fff9e7);
+  --muted: light-dark(#4d6076, #a9b8c6);
+  --paper: light-dark(#fffaeb, #0d203b);
+  --line: light-dark(#dcd4bb, #2a405c);
+  --edge: light-dark(#8a8a7c, #667d95);
+  --empty: light-dark(#ece4cc, #17304c);
+  --accent: light-dark(#ab1234, #ffcc4a);
+
+  /* The page title only. */
+  --title-font: 700 1em/0.98 "Fredoka", system-ui, sans-serif;
+  --title-size: clamp(52px, 5.6vw, 82px);
+  --title-size-narrow: clamp(36px, 11vw, 58px);
+  --title-spacing: -0.02em;
+}

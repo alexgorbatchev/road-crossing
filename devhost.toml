@@ -1,0 +1,10 @@
+# The interface glossary is all this repository serves; the game runs on Android.
+name = "road-crossing"
+
+[services.glossary]
+serve = "glossary/site"
+host = "road-crossing-glossary"
+primary = true
+
+[devtools]
+idleTimeout = "0s"

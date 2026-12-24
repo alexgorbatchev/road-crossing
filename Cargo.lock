@@ -2944,6 +2944,7 @@ dependencies = [
  "jni 0.22.4",
  "log",
  "ndk",
+ "png 0.18.1",
  "rayon-core",
  "tiny-skia",
  "ttf-parser",

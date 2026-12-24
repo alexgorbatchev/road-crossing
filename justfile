@@ -32,7 +32,7 @@ test-affected $base="":
     all=false
     while IFS= read -r path; do
         case "$path" in
-            ""|*.md|docs/*|.gitignore|assets/fredoka/OFL.txt) ;;
+            ""|*.md|docs/*|glossary/*|examples/glossary/*|.gitignore|assets/fredoka/OFL.txt) ;;
             src/android.rs|src/playback.rs|android/*)
                 echo "$path uses the Android device checks" ;;
             src/*/tests.rs)
@@ -84,7 +84,21 @@ perf: perf-frames perf-memory
     bash android/test-frame-stats.sh
     @if [ -n "${PERF_SERIAL:-}" ]; then just perf-android "$PERF_SERIAL"; fi
 
-check: fmt-check lint lint-host test perf
+# Photograph the interface again, or only the entries with the given codes.
+[positional-arguments]
+glossary *codes:
+    node glossary/refresh.mjs "$@"
+
+# Check that glossary entries, captures and media agree, without rendering.
+glossary-check:
+    node glossary/refresh.mjs --offline
+
+# Draw glossary scenes: `list`, or `capture DIRECTORY [SCENE...]`.
+[positional-arguments]
+scenes *args:
+    cargo run --quiet --locked --release --example glossary -- "$@"
+
+check: fmt-check lint lint-host test glossary-check perf
 
 build $abi="arm64-v8a":
     bash android/package.sh "$abi"
