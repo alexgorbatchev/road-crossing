@@ -1,12 +1,12 @@
 [package]
 name = "road-crossing"
-version = "1.4.3"
+version = "1.4.4"
 edition = "2024"
 publish = false
 
 # Android refuses an update unless this number grows with every release.
 [package.metadata.android]
-version-code = 15
+version-code = 16
 
 [dependencies]
 bytemuck = "1"
